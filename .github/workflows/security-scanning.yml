@@ -1,0 +1,98 @@
+name: Security Scanning
+
+on:
+  push:
+    branches: [main, frontend, lakshya, dinesh]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Gitleaks secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # Pin: actions/checkout v7.0.1 (commit 3d3c42e5aac5ba805825da76410c181273ba90b1)
+        # Source: https://github.com/actions/checkout/releases/tag/v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
+        # Pin: gitleaks/gitleaks-action v3.0.0 (commit e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e)
+        # Source: https://github.com/gitleaks/gitleaks-action/releases/tag/v3.0.0
+        # Node 24 runtime; fails on confirmed secrets; secret values are redacted in logs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --no-banner
+
+  semgrep:
+    name: Semgrep SAST scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # Pin: actions/checkout v7.0.1 (commit 3d3c42e5aac5ba805825da76410c181273ba90b1)
+        # Source: https://github.com/actions/checkout/releases/tag/v7.0.1
+
+      - name: Run Semgrep security scan
+        run: |
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/src" \
+            --workdir /src \
+            semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep --config auto --json --error /src
+
+  codeql:
+    name: CodeQL analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # Pin: actions/checkout v7.0.1 (commit 3d3c42e5aac5ba805825da76410c181273ba90b1)
+        # Source: https://github.com/actions/checkout/releases/tag/v7.0.1
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        # Pin: actions/setup-node v7.2.0 (commit 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+        # Source: https://github.com/actions/setup-node/releases/tag/v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@faf3e3d1797bc5b1e86869552ce4a683cbc8d678
+        # Pin: github/codeql-action v4.39.7 (commit faf3e3d1797bc5b1e86869552ce4a683cbc8d678)
+        # Source: https://github.com/github/codeql-action/releases/tag/v4.39.7
+        with:
+          languages: javascript
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@faf3e3d1797bc5b1e86869552ce4a683cbc8d678
+        # Pin: github/codeql-action v4.39.7 (commit faf3e3d1797bc5b1e86869552ce4a683cbc8d678)
+        # Source: https://github.com/github/codeql-action/releases/tag/v4.39.7
+        with:
+          queries: +security-and-quality
