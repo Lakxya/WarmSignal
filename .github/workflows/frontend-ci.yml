@@ -1,0 +1,60 @@
+name: Frontend CI
+
+on:
+  push:
+    branches: [main, frontend, lakshya, dinesh]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Frontend CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # Pin: actions/checkout v7.0.1 (commit 3d3c42e5aac5ba805825da76410c181273ba90b1)
+        # Source: https://github.com/actions/checkout/releases/tag/v7.0.1
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        # Pin: actions/setup-node v7.2.0 (commit 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+        # Source: https://github.com/actions/setup-node/releases/tag/v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+        # package.json script "test": "vitest run"
+
+      - name: Run production build
+        working-directory: frontend
+        run: npm run build
+        # package.json script "build": "vite build"
+
+      - name: Run npm audit (high)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+        # Fails the job on high or critical severity vulnerabilities
