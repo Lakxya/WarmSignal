@@ -435,7 +435,7 @@ Do not force-push shared branches. Coordinate before editing the same files.
 Both developers sign before Phase 1 application code.
 
 - [x] Lakshya — date: 2026-12-17
-- [ ] Dinesh — date:
+- [x] Dinesh — date: 2026-12-17
 
 Signing means: the state machines, the four-table schema, the API, the 15-minute window, and the three-attempt cap are accepted as written. Open items in `docs/decisions.md` stay open.
 
