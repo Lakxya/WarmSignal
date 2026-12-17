@@ -49,13 +49,12 @@ jobs:
         # Source: https://github.com/actions/checkout/releases/tag/v7.0.1
 
       - name: Run Semgrep security scan
-        uses: docker://semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
-        # Pin: semgrep/semgrep 1.189.0 (manifest digest sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40)
-        # Source: https://hub.docker.com/r/semgrep/semgrep/tags/1.189.0
-        # Official semgrep Docker image; --config auto uses Semgrep CI ruleset (JS/TS/React, OWASP, CWE)
-        # Non-zero exit fails the job; no findings are suppressed.
-        with:
-          args: --config auto --json --error .
+        run: |
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/src" \
+            --workdir /src \
+            semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep --config auto --json --error /src
 
   codeql:
     name: CodeQL analysis
