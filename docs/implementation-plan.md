@@ -41,173 +41,329 @@ Both developers must:
 - Review security-sensitive changes.
 - Prepare README, architecture diagram, demo data, and demo video.
 
+## 1.1 File boundaries
+
+| Path | Owner |
+|---|---|
+| `infrastructure/`, `.github/workflows/` | Lakshya |
+| `backend/` | Dinesh |
+| `frontend/` | Lakshya, on the `frontend` branch, one editor at a time |
+| `docs/architecture.md`, `docs/data-model.md`, `docs/decisions.md`, this plan | Joint review |
+| `docs/api.md` | Dinesh drafts changes, both approve |
+| `docs/security.md` | Lakshya |
+| `README.md` | Joint |
+
+Backend layout to create in Phase 1:
+
+```text
+backend/src/handlers/health.py
+backend/src/handlers/profiles.py
+backend/src/handlers/requests.py
+backend/src/handlers/inventory.py
+backend/src/handlers/allocations.py
+backend/src/handlers/deliveries.py
+backend/src/handlers/assignments.py
+backend/src/services/matching.py
+backend/src/services/allocation.py
+backend/src/services/assignment.py
+backend/src/services/expiry.py
+backend/src/services/notifications.py
+backend/src/services/transitions.py
+backend/src/repositories/profiles_repo.py
+backend/src/repositories/requests_repo.py
+backend/src/repositories/inventory_repo.py
+backend/src/repositories/deliveries_repo.py
+backend/src/repositories/transactions.py
+backend/src/common/auth.py
+backend/src/common/errors.py
+backend/src/common/validation.py
+backend/src/common/time.py
+backend/src/common/responses.py
+backend/src/common/logging.py
+backend/tests/
+backend/requirements.txt
+backend/requirements-dev.txt
+```
+
+Handlers stay thin. Conditions live in `services/` and `repositories/transactions.py`. Tests should not need a live AWS account. Use a fake repository that enforces conditional writes. Use moto only where it already supports the single-table call under test. Do not add LocalStack.
+
+The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` for development. No web framework and no Amplify.
+
 ## 2. Phase 0 — Repository and collaboration
 
-**Owner:** Both
+**Objective:** Freeze the blueprint on `main` and align branches before application code.
 
-- [ ] Sync both working branches with `main`.
-- [ ] Create and publish the `dinesh` branch from updated `main`.
-- [ ] Confirm `lakshya` and `dinesh` both track their matching remote branches.
-- [ ] Update `.gitignore` for `.env`, `node_modules/`, `dist/`, `.aws-sam/`, Python caches, and virtual environments.
-- [ ] Agree that no agent or developer pushes directly to `main`.
-- [ ] Agree on file ownership and API contract.
-- [ ] Create the documentation files in `docs/`.
+**Owner:** Both. Lakshya opens the documentation pull request from `lakshya`. Dinesh reviews it.
+
+**Current Git facts:** Checked-out branch is `lakshya`, which already tracks `origin/lakshya` and is ahead of `main` (`be6c546`). The earlier documentation commit on that branch is `53ace7d`. This blueprint revision is a further documentation change on `lakshya` and still needs the team's commit. `origin/dinesh` points at `be6c546` and has no unique commits. There is no `frontend` branch. `main` does not yet contain the blueprint.
+
+**Tasks:**
+- [ ] Review `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`, `docs/security.md`, `docs/decisions.md`, and this plan.
+- [ ] Sign the checklist in section 14.
+- [ ] Open a pull request from `lakshya` into `main`. Review it. Merge it through GitHub. No direct push to `main`, and no agent merge.
+- [ ] Update `dinesh` from the new `main` (commands in section 12). `origin/dinesh` has no unique commits, so a merge is enough. Do not recreate the branch.
+- [ ] Confirm `lakshya` and `dinesh` track their remotes.
+- [ ] Agree the file boundaries in section 1.1.
+
+**Files:** documentation only. Application code and `infrastructure/template.yaml` stay empty in this phase.
+
+**Dependencies:** none.
+
+**Tests:** the two reviewers check the consistency list in section 15 by reading the docs. No automated test exists yet.
+
+**Definition of done:** `main` contains the blueprint, both long-lived branches contain that commit, and both names are on the sign-off list.
 
 **Exit criteria:** Both developers can commit and push to their own branches and open pull requests into `main`.
 
 ## 3. Phase 1 — Project skeleton and local development
 
-**Owner:** Dinesh for backend; Lakshya for frontend and infrastructure skeleton.
+**Objective:** A valid SAM app, a backend package, and a frontend shell that run on a laptop.
 
-- [ ] Create Python virtual environment and backend dependencies.
-- [ ] Create Lambda handler, service, repository, and common modules.
-- [ ] Add Pytest and basic tests.
-- [ ] Create Vite React application.
-- [ ] Add Tailwind and application routing.
-- [ ] Build shared navigation and role-aware dashboard shell.
-- [ ] Add initial SAM template and validate it.
-- [ ] Add environment configuration without committing secrets.
-- [ ] Add local run instructions to README.
+**Owner:** Dinesh for backend; Lakshya for frontend and the SAM skeleton.
+
+**Dependencies:** Phase 0 merged to `main`.
+
+**Tasks:**
+- [ ] Create the Python virtual environment and `backend/requirements.txt` plus `backend/requirements-dev.txt`.
+- [ ] Create the modules in section 1.1. `health.py` returns `{ "status": "ok" }`. Other handlers return `501` until their phase.
+- [ ] Add Pytest and `backend/tests/test_health.py`.
+- [ ] Create the Vite React application with Tailwind and routing.
+- [ ] Build shared navigation and a role-aware dashboard shell using fixture roles.
+- [ ] Replace the empty `infrastructure/template.yaml` with a SAM app that defines the HTTP API, the health function, and the four on-demand tables with the indexes in `data-model.md`. `sam validate` must pass.
+- [ ] Add `infrastructure/samconfig.toml` with stack name `warmsignal-dev` and region `ap-south-1`. No credentials in that file.
+- [ ] Extend `.gitignore` for `node_modules/`, `dist/`, `.aws-sam/`, and frontend env files. `.env` and Python caches are already ignored.
+- [ ] Add the concrete local commands to `README.md` once they are true.
+
+**Files:** the tree in section 1.1, `frontend/**`, `infrastructure/template.yaml`, `infrastructure/samconfig.toml`, `.gitignore`, `README.md`.
+
+**Tests:** `pytest` runs the health test. `sam validate` succeeds. `npm run build` succeeds.
+
+**Definition of done:** a new teammate can install dependencies, run the health test, build the frontend, and validate the template without AWS credentials.
 
 **Exit criteria:** Frontend and backend run locally; SAM template validates.
 
 ## 4. Phase 2 — Authentication and profiles
 
-**Owner:** Lakshya for Cognito infrastructure; Dinesh for profile API.
+**Objective:** A signed-in user gets a profile whose role matches their Cognito group, and the API rejects missing or mismatched tokens.
 
-- [ ] Create Cognito user pool and app client.
-- [ ] Configure three groups: `Requester`, `Organisation`, `Volunteer`.
-- [ ] Define profile fields and organisation membership.
-- [ ] Implement `membershipRole = coordinator`.
-- [ ] Implement `GET /profiles/me`.
-- [ ] Implement permitted profile updates.
-- [ ] Add JWT authorizer to API Gateway.
-- [ ] Test unauthenticated, authenticated, and unauthorised access.
+**Owner:** Lakshya for Cognito, the JWT authorizer, and CORS on the API. Dinesh for the profile handler and authorisation helper.
+
+**Dependencies:** Phase 1 template. Hosted UI can be tested before the React auth code in Phase 7.
+
+**Tasks:**
+- [ ] Create the user pool and a public app client with no secret. Enable email verification. Set the Hosted UI callback to `http://localhost:5173/auth/callback` for dev.
+- [ ] Configure groups `Requester`, `Organisation`, and `Volunteer` only.
+- [ ] Configure the HTTP API JWT authorizer for the ID token (`aud` = app client id, issuer in `ap-south-1`). Leave `GET /health` without an authorizer.
+- [ ] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
+- [ ] On first load, create the profile from the token. An organisation profile generates `organisationId` and sets `membershipRole = coordinator`.
+- [ ] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
+- [ ] Ignore `role`, `organisationId`, and `membershipRole` in the body.
+
+**Files:** `infrastructure/template.yaml`, `backend/src/handlers/profiles.py`, `backend/src/common/auth.py`, `backend/src/repositories/profiles_repo.py`, `backend/tests/test_authz.py`.
+
+**Tests:** missing token is 401; wrong group for the route is 403; body cannot change `membershipRole`; organisation bootstrap sets `coordinator`; volunteer and requester profiles have no `organisationId`.
+
+**Definition of done:** three test users, one per group, can obtain an ID token and read their own profile. A fourth call with a tampered role claim is denied.
 
 **Exit criteria:** Each test user can sign in and the API identifies their role and profile correctly.
 
 ## 5. Phase 3 — Requests and inventory
 
-**Owner:** Dinesh
+**Objective:** Requesters create immutable requests, the matcher stores a proposal without reserving stock, and organisations manage only their own inventory.
 
-- [ ] Implement Profiles, Requests, and Inventory repository operations.
-- [ ] Implement request creation and retrieval.
-- [ ] Implement inventory creation and retrieval.
-- [ ] Implement organisation ownership checks.
-- [ ] Add request and inventory validation.
-- [ ] Add pagination for list endpoints.
-- [ ] Add tests for invalid quantities, unsupported item types, and cross-organisation access.
+**Owner:** Dinesh. Lakshya reviews the IAM actions added for the new handlers.
+
+**Dependencies:** Phase 2 profiles. Matching needs the inventory indexes from Phase 1.
+
+**Tasks:**
+- [ ] Implement request and inventory repositories, including the GSIs in `data-model.md`.
+- [ ] Implement create, get, list-mine, and cancel for requests. Cancel succeeds only for `OPEN`.
+- [ ] Persist the proposal on create. Implement dismiss and rematch.
+- [ ] Implement inventory create, list-by-organisation, get, and `availableQtyDelta` update.
+- [ ] Enforce organisation ownership from the profile, not the body.
+- [ ] Validate the enums, quantity range, and region pattern from `api.md`.
+- [ ] Paginate list endpoints with `nextToken`.
+- [ ] Add tests for invalid quantities, unsupported item types, cross-organisation reads, and a retry of the same `Idempotency-Key`.
+
+**Files:** `backend/src/handlers/requests.py`, `backend/src/handlers/inventory.py`, `backend/src/services/matching.py`, `backend/src/common/validation.py`, the request and inventory repositories, `backend/tests/test_matching.py`, `backend/tests/test_validation.py`.
+
+**Tests:** proposal does not change `availableQty` or `reservedQty`; dismiss excludes that inventory id; a second organisation cannot read the first organisation's inventory; quantity above 100 is rejected; duplicate create key returns the original `requestId`.
+
+**Definition of done:** the exit criteria hold against the fake repository, and `docs/api.md` examples still match the handler responses.
 
 **Exit criteria:** A requester can create a request and an organisation can manage its own inventory.
 
 ## 6. Phase 4 — Matching and atomic allocation
 
-**Owner:** Dinesh; Lakshya reviews transaction and IAM integration.
+**Objective:** Coordinator approval reserves stock exactly once and writes no delivery row.
 
-- [ ] Implement region and item-type matching.
-- [ ] Return eligible inventory candidates without reserving stock.
-- [ ] Implement coordinator permission checks.
-- [ ] Implement atomic allocation with `TransactWriteItems`.
-- [ ] Create the initial delivery attempt during allocation.
-- [ ] Add idempotency handling.
-- [ ] Test concurrent approval attempts.
-- [ ] Test insufficient inventory.
-- [ ] Test duplicate API requests.
-- [ ] Verify inventory cannot become negative.
+**Owner:** Dinesh. Lakshya reviews the transaction and the allocation function's IAM policy.
+
+**Dependencies:** Phase 3 proposals and inventory quantities.
+
+**Tasks:**
+- [ ] Keep candidate selection in the matcher from Phase 3. Approval reads the stored proposal and does not accept an inventory id from the client.
+- [ ] Require `membershipRole = coordinator` and the same `organisationId` as the proposal.
+- [ ] Implement the allocation `TransactWriteItems` from `data-model.md` section 6.A.
+- [ ] Store `allocationIdempotencyKey`. Same key returns the current allocation. A different key after success returns 409.
+- [ ] Leave assignment for Phase 5. This phase must not put a row in `Deliveries`.
+- [ ] Test two concurrent approvals, insufficient stock, a mismatched region or item, and a coordinator from another organisation.
+
+**Files:** `backend/src/handlers/allocations.py`, `backend/src/services/allocation.py`, `backend/src/repositories/transactions.py`, `backend/tests/test_allocation.py`, IAM in `infrastructure/template.yaml`.
+
+**Tests:** one approval changes quantities once; the losing concurrent approval leaves quantities unchanged; a failed transaction writes neither the request nor the inventory row; no delivery item exists afterward; `availableQty` cannot go negative.
+
+**Definition of done:** the exit criteria are covered by `test_allocation.py`, and a cross-organisation approve returns 404.
 
 **Exit criteria:** A request can be approved once, and inventory is reserved exactly once.
 
 ## 7. Phase 5 — Volunteer assignment and reassignment
 
-**Owner:** Dinesh; Lakshya reviews scheduled execution and permissions.
+**Objective:** Offers, acceptance, expiry, and reassignment stay race-safe, and the third failure stops.
 
-- [ ] Implement volunteer availability and assignment locks.
-- [ ] Implement eligible volunteer selection by region.
-- [ ] Exclude previously attempted volunteers.
-- [ ] Create delivery attempt records with 15-minute expiry.
-- [ ] Implement accept and decline endpoints.
-- [ ] Implement EventBridge scheduled invocation.
-- [ ] Implement the expiry worker.
-- [ ] Make expiry and reassignment idempotent.
-- [ ] Enforce the maximum of three automatic attempts.
-- [ ] Set `NEEDS_COORDINATOR` after three unsuccessful attempts or when no eligible volunteer is available.
-- [ ] Implement coordinator-directed reassignment.
-- [ ] Test that reassignment never changes inventory quantities.
-- [ ] Test simultaneous accept and expiry attempts.
+**Owner:** Dinesh for the assignment service, accept/decline, and the worker handler. Lakshya for the EventBridge rule, reserved concurrency, and the worker's IAM role.
+
+**Dependencies:** Phase 4 reservation. The worker also repairs `ASSIGNING` rows that have no delivery yet.
+
+**Tasks:**
+- [ ] Implement volunteer locks and `activeDeliveryId` as specified in `data-model.md` section 6.B–D.
+- [ ] Select volunteers by region, exclude `attemptedVolunteerIds`, and skip anyone who is not `AVAILABLE`.
+- [ ] Create each attempt with server-generated `expiresAt` of 15 minutes.
+- [ ] Implement accept and decline. Accept requires `expiresAt > now`.
+- [ ] Add the EventBridge `rate(1 minute)` rule, timeout 60 seconds, reserved concurrency 1.
+- [ ] Implement the worker flow in `architecture.md`: expire conditionally, release the volunteer, reassign or set `ATTEMPT_LIMIT`, then scan `RequestsByDispatch`.
+- [ ] Allow a coordinator to name a volunteer only when `assignmentBlockReason = NO_ELIGIBLE_VOLUNTEER` and `attemptCount < 3`.
+- [ ] Reject a fourth attempt.
+- [ ] Keep inventory updates out of these functions.
+
+**Files:** `backend/src/handlers/assignments.py`, `backend/src/handlers/deliveries.py`, `backend/src/services/assignment.py`, `backend/src/services/expiry.py`, `backend/tests/test_assignment.py`, `backend/tests/test_expiry.py`, EventBridge resources in `infrastructure/template.yaml`.
+
+**Tests:** reassignment leaves both inventory quantities unchanged; two workers produce one new active delivery; accept at `expiresAt` fails; accept versus expire yields one winner; attempt 4 is not created; a coordinator from another organisation cannot assign; a retried expire does not add an attempt.
+
+**Definition of done:** `test_assignment.py` and `test_expiry.py` pass locally, and the template contains the schedule.
 
 **Exit criteria:** An expired offer can be reassigned safely without duplicate stock reservation or duplicate active assignments.
 
 ## 8. Phase 6 — Delivery completion and notifications
 
-**Owner:** Dinesh for delivery state; Lakshya for SNS integration.
+**Objective:** Completion finalises stock, and email follows committed state.
 
-- [ ] Implement delivery completion.
-- [ ] Release volunteer assignment lock on completion.
-- [ ] Decrease reserved inventory on successful completion.
-- [ ] Mark request fulfilled when its required quantity is delivered.
-- [ ] Create SNS topic and email subscriptions.
-- [ ] Confirm all intended email subscriptions.
-- [ ] Publish minimal operational notifications.
-- [ ] Test notification failures without corrupting application state.
+**Owner:** Dinesh for completion, coordinator release, and the notification helper. Lakshya for the SNS topic, topic policy, and subscription runbook.
+
+**Dependencies:** Phase 5 attempt states. SNS confirmation is a human step and can start as soon as the topic exists.
+
+**Tasks:**
+- [ ] Implement completion from `data-model.md` section 6.E, including `IN_TRANSIT` as an optional preceding transition.
+- [ ] Release the volunteer lock and decrease `reservedQty` by `allocatedQuantity` once.
+- [ ] Set the request to `FULFILLED` and dispatch `COMPLETED`.
+- [ ] Implement coordinator release for `ALLOCATED` requests that are not delivered.
+- [ ] Create the SNS topic `WarmSignal-dev-ops`. Restrict `sns:Publish` to the notification role.
+- [ ] Subscribe the team's operational inboxes and complete the AWS confirmation links.
+- [ ] Publish only after `lastNotifiedEventKey` is stored, for allocation reserved, coordinator intervention, and delivery completed.
+- [ ] Test a notification failure after the state commit and show that quantities stay correct.
+
+**Files:** `backend/src/services/notifications.py`, completion and release paths in `backend/src/handlers/deliveries.py` and `backend/src/handlers/allocations.py`, `backend/tests/test_completion.py`, `backend/tests/test_notifications.py`, SNS resources in `infrastructure/template.yaml`.
+
+**Tests:** a second deliver call does not change `reservedQty` again; release returns stock to `availableQty`; reassignment tests from Phase 5 still show no inventory write; publish is skipped when `lastNotifiedEventKey` already matches.
+
+**Definition of done:** the completion and release tests pass, and a confirmed inbox receives one message for a completed demo delivery.
 
 **Exit criteria:** A volunteer can complete a delivery and the system records the final state correctly.
 
 ## 9. Phase 7 — Frontend and integration
 
-**Owner:** Lakshya, with Dinesh supporting API integration.
+**Objective:** Each role finishes its workflow in the browser against the dev API.
 
-- [ ] Build requester dashboard.
-- [ ] Build organisation inventory dashboard.
-- [ ] Build coordinator approval and dispatch queue.
-- [ ] Build volunteer assignment dashboard.
-- [ ] Connect Cognito authentication.
-- [ ] Connect frontend API calls.
-- [ ] Display request, inventory, and delivery status.
-- [ ] Add loading, empty, and error states.
-- [ ] Test role-specific navigation and access.
-- [ ] Use fictional demo data only.
+**Owner:** Lakshya on the `frontend` branch. Dinesh supports contract mismatches and fixes handlers on `dinesh`.
+
+**Dependencies:** Phases 2 through 6 deployed or available through `sam local`. Create `frontend` from `main` when this phase starts. One person edits `frontend/**` at a time.
+
+**Tasks:**
+- [ ] Cognito Hosted UI with authorization code and PKCE. Store tokens in `sessionStorage`.
+- [ ] Requester dashboard: create request, list mine, cancel while `OPEN`.
+- [ ] Organisation inventory dashboard.
+- [ ] Coordinator proposal queue, approve, dismiss, intervention list, manual assign, release.
+- [ ] Volunteer list, accept, decline, deliver. The in-transit control can wait.
+- [ ] Loading, empty, and error states using the API error codes.
+- [ ] Role-specific navigation.
+- [ ] Fictional data only. No real personal addresses or phone numbers.
+- [ ] Vitest smoke tests that each role's navigation omits the other roles' actions.
+
+**Files:** `frontend/src/**`, `frontend/package.json`, `backend` fixes only when a response disagrees with `docs/api.md`.
+
+**Tests:** `npm test` covers the three navigation smoke tests. A manual pass performs one create, one approve, one accept, and one deliver.
+
+**Definition of done:** the exit criteria are true on localhost against the API, and the smoke tests pass.
 
 **Exit criteria:** All three user roles can complete their intended workflows through the UI.
 
 ## 10. Phase 8 — CI/CD, security and deployment
 
-**Owner:** Lakshya
+**Objective:** Reviewed pulls are tested automatically, and deploy uses short-lived AWS credentials in `ap-south-1`.
 
-- [ ] Add GitHub Actions CI workflow.
-- [ ] Run backend tests on pull requests.
-- [ ] Run frontend build on pull requests.
-- [ ] Run `sam validate` on infrastructure changes.
-- [ ] Configure AWS IAM OIDC role for GitHub Actions.
-- [ ] Restrict the deployment role to required resources and actions.
-- [ ] Deploy the `dev` stack to `ap-south-1`.
-- [ ] Configure frontend S3 and CloudFront.
-- [ ] Configure CORS and API throttling.
-- [ ] Configure CloudWatch log retention.
-- [ ] Verify S3 public access is blocked.
-- [ ] Verify no secrets or credentials are in Git history.
-- [ ] Verify AWS budget alerts and credit expiry.
+**Owner:** Lakshya. Dinesh reviews the IAM policies and the security checklist.
+
+**Dependencies:** Phases 1 through 7. Complete the billing checklist below before the first `sam deploy` or deploy workflow run.
+
+**Pre-deployment billing checklist:**
+- [ ] The account owner has confirmed this deploy is allowed.
+- [ ] The console region is `ap-south-1`.
+- [ ] Billing shows which credits exist, when they expire, and which services they exclude. Do not treat credits as cover for every service.
+- [ ] A budget alert exists at 10 USD and another at 25 USD, emailed to the account owner. These alerts do not stop spending.
+- [ ] The template has no NAT Gateway, no WAF, no custom domain, and no SMS.
+- [ ] After deploy, Cost Explorer is checked once.
+- [ ] The team has a dated note to delete `warmsignal-dev` after the event.
+
+**Tasks:**
+- [ ] Add `.github/workflows/ci.yml`. On pull requests run `pytest`, `npm test`, `npm run build`, `sam validate`, `pip-audit`, and `npm audit --audit-level=high`.
+- [ ] Add `.github/workflows/deploy.yml` on `main` only, using GitHub OIDC. The role trust is `repo:Lakxya/WarmSignal:ref:refs/heads/main`. Pull requests do not receive deploy credentials.
+- [ ] Protect the GitHub environment `dev` with a required reviewer.
+- [ ] Scope the deploy role to this stack's resource types. One Lambda role per permission set: health, profiles, requests and inventory, allocation, assignment worker, notifications.
+- [ ] Deploy stack `warmsignal-dev` in `ap-south-1`.
+- [ ] Host the frontend from a private S3 bucket through CloudFront Origin Access Control. Block public access on the bucket.
+- [ ] Set CORS to the CloudFront origin and `http://localhost:5173`.
+- [ ] Set API throttling to 10 requests per second with a burst of 20.
+- [ ] Set log retention to 7 days. Add one CloudWatch alarm on expiry-worker errors.
+- [ ] Search Git history for access keys and tokens before the public demo.
+- [ ] Walk `docs/security.md` section 10.
+
+**Files:** `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `infrastructure/template.yaml`, `docs/security.md` if a control changes.
+
+**Tests:** a pull request run is green. A deploy from `main` updates only `warmsignal-dev`. An unauthenticated call to a protected route returns 401. The bucket policy denies non-CloudFront reads.
+
+**Definition of done:** the exit criteria are met and the billing checklist is complete.
 
 **Exit criteria:** A reviewed PR can pass CI and the approved deployment workflow can deploy the MVP.
 
 ## 11. Phase 9 — End-to-end testing and demo
 
-**Owner:** Both
+**Objective:** The happy path and the recovery paths run once on the deployed `dev` stack, and the submission materials match what the system does.
 
+**Owner:** Both.
+
+**Dependencies:** Phase 8 deploy. Confirmed SNS subscription if the demo shows mail.
+
+**Tasks:**
 - [ ] Requester creates a request.
 - [ ] Organisation adds matching inventory.
 - [ ] Coordinator reviews and approves a match.
-- [ ] Inventory is reserved exactly once.
+- [ ] Inventory is reserved exactly once, and the approval response contains no delivery yet or the following assignment call creates it.
 - [ ] Volunteer accepts an offer.
 - [ ] Volunteer completes the delivery.
-- [ ] Request becomes fulfilled.
-- [ ] A second test covers volunteer decline.
-- [ ] A third test covers 15-minute expiry and reassignment.
-- [ ] A fourth test covers three unsuccessful attempts and coordinator intervention.
-- [ ] Verify audit history and CloudWatch logs.
-- [ ] Prepare README and architecture diagram.
-- [ ] Prepare a demo script under three minutes.
-- [ ] Record and review the demo video.
-- [ ] Disclose AI assistance as required by event rules.
+- [ ] Request becomes fulfilled and `reservedQty` drops once.
+- [ ] A second test covers volunteer decline and a replacement attempt with unchanged reserved quantity.
+- [ ] A third test covers the 15-minute deadline. Accept is rejected at the deadline. Reassignment creates the next attempt.
+- [ ] A fourth test covers three unsuccessful attempts, `NEEDS_COORDINATOR`, rejection of a fourth assign call, and coordinator release.
+- [ ] Verify `DeliveriesByRequest` shows every attempt and CloudWatch logs omit tokens.
+- [ ] Update README demo steps if the UI labels differ.
+- [ ] Keep the live demo under three minutes. Use a second seeded request if the expiry path is too slow to wait for on stage; the recorded test still uses the real 15-minute rule.
+- [ ] Fill the AI-tool disclosure in the README before submission.
+
+**Files:** `README.md`, demo seed notes. No production-only code path for shortening the 15-minute window.
+
+**Tests:** the four scenarios above, recorded with request ids and the before/after quantities.
+
+**Definition of done:** both developers have watched the same successful run, and the submission text matches it.
 
 **Exit criteria:** The team can demonstrate the complete happy path and the important failure/recovery paths reliably.
 
@@ -259,12 +415,37 @@ Do not force-push shared branches. Coordinate before editing the same files.
 - [ ] Inventory cannot be oversold.
 - [ ] Every delivery attempt is recorded.
 - [ ] Volunteer acceptance is limited to 15 minutes.
-- [ ] At most three automatic attempts are created.
+- [ ] At most three attempts are created, including a coordinator-selected volunteer.
+- [ ] Allocation writes no delivery row. Assignment does not change inventory quantities.
 - [ ] Reassignment preserves the original resource reservation.
-- [ ] Coordinator intervention works after the automatic limit.
+- [ ] Accept fails when `expiresAt <= now`, including when the worker has not run.
+- [ ] Coordinator intervention after the third failure does not create another attempt. Release returns stock.
 - [ ] Delivery completion updates inventory and request status.
 - [ ] Expiry processing is idempotent.
 - [ ] SNS subscriptions are confirmed.
 - [ ] CI passes.
 - [ ] Deployment uses OIDC, not stored AWS access keys.
 - [ ] Demo and documentation are ready.
+- [ ] The pre-deployment billing checklist is complete.
+- [ ] Licence remains an open decision. Do not add a licence name during implementation.
+
+## 14. Pre-implementation sign-off
+
+Both developers sign before Phase 1 application code.
+
+- [ ] Lakshya — date:
+- [ ] Dinesh — date:
+
+Signing means: the state machines, the four-table schema, the API, the 15-minute window, and the three-attempt cap are accepted as written. Open items in `docs/decisions.md` stay open.
+
+## 15. Documentation consistency check
+
+Read these against each other after any doc edit:
+
+- Status enums and dispatch values match in `architecture.md`, `data-model.md`, and `api.md`.
+- Allocation and assignment are separate transactions in all three.
+- Attempt cap is three, and `expiresAt` comparison matches (`>` to accept, `<=` to expire).
+- Coordinator means `membershipRole = coordinator` on the same `organisationId`.
+- SNS text describes subscription confirmation and a shared topic.
+- Region `ap-south-1`, environment `dev`, and no root credentials.
+- `decisions.md` unresolved list still includes the licence, credits verification, extra organisation members, per-user email, open-request expiry, and drop-off location.
