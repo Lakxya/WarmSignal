@@ -95,10 +95,10 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Owner:** Both. Lakshya opens the documentation pull request from `lakshya`. Dinesh reviews it.
 
-**Current Git facts:** Checked-out branch is `lakshya`, which already tracks `origin/lakshya` and is ahead of `main` (`be6c546`). The earlier documentation commit on that branch is `53ace7d`. This blueprint revision is a further documentation change on `lakshya` and still needs the team's commit. `origin/dinesh` points at `be6c546` and has no unique commits. There is no `frontend` branch. `main` does not yet contain the blueprint.
+**Current Git facts:** Checked-out branch is `lakshya`, tracking `origin/lakshya`. Commit `8f2ed13` (`docs: finalise WarmSignal architecture blueprint`) is on that branch and contains the six documents under `docs/`. `README.md` in that commit was still the original two-line stub. Later documentation edits on the working tree, including the README, still need a team commit. Do not treat an agent session as that commit. `main` and `origin/dinesh` are at `be6c546` and do not contain the blueprint. `origin/dinesh` has no unique commits. There is no `frontend` branch.
 
 **Tasks:**
-- [ ] Review `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`, `docs/security.md`, `docs/decisions.md`, and this plan.
+- [ ] Review `README.md`, `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`, `docs/security.md`, `docs/decisions.md`, and this plan.
 - [ ] Sign the checklist in section 14.
 - [ ] Open a pull request from `lakshya` into `main`. Review it. Merge it through GitHub. No direct push to `main`, and no agent merge.
 - [ ] Update `dinesh` from the new `main` (commands in section 12). `origin/dinesh` has no unique commits, so a merge is enough. Do not recreate the branch.
@@ -113,7 +113,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** `main` contains the blueprint, both long-lived branches contain that commit, and both names are on the sign-off list.
 
-**Exit criteria:** Both developers can commit and push to their own branches and open pull requests into `main`.
+**Acceptance criteria:** Both developers can commit and push to their own branches and open pull requests into `main`.
 
 ## 3. Phase 1 — Project skeleton and local development
 
@@ -140,7 +140,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** a new teammate can install dependencies, run the health test, build the frontend, and validate the template without AWS credentials.
 
-**Exit criteria:** Frontend and backend run locally; SAM template validates.
+**Acceptance criteria:** Frontend and backend run locally; SAM template validates.
 
 ## 4. Phase 2 — Authentication and profiles
 
@@ -165,7 +165,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** three test users, one per group, can obtain an ID token and read their own profile. A fourth call with a tampered role claim is denied.
 
-**Exit criteria:** Each test user can sign in and the API identifies their role and profile correctly.
+**Acceptance criteria:** Each test user can sign in and the API identifies their role and profile correctly.
 
 ## 5. Phase 3 — Requests and inventory
 
@@ -191,7 +191,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** the exit criteria hold against the fake repository, and `docs/api.md` examples still match the handler responses.
 
-**Exit criteria:** A requester can create a request and an organisation can manage its own inventory.
+**Acceptance criteria:** A requester can create a request and an organisation can manage its own inventory.
 
 ## 6. Phase 4 — Matching and atomic allocation
 
@@ -215,7 +215,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** the exit criteria are covered by `test_allocation.py`, and a cross-organisation approve returns 404.
 
-**Exit criteria:** A request can be approved once, and inventory is reserved exactly once.
+**Acceptance criteria:** A request can be approved once, and inventory is reserved exactly once.
 
 ## 7. Phase 5 — Volunteer assignment and reassignment
 
@@ -231,18 +231,19 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 - [ ] Create each attempt with server-generated `expiresAt` of 15 minutes.
 - [ ] Implement accept and decline. Accept requires `expiresAt > now`.
 - [ ] Add the EventBridge `rate(1 minute)` rule, timeout 60 seconds, reserved concurrency 1.
-- [ ] Implement the worker flow in `architecture.md`: expire conditionally, release the volunteer, reassign or set `ATTEMPT_LIMIT`, then scan `RequestsByDispatch`.
+- [ ] After the allocation transaction commits, call the assignment transaction from the allocation handler. Keep the delivery out of the allocation transaction. If assignment fails, leave the reservation and an empty `activeDeliveryId`. An idempotent replay of the allocation key returns the stored request and any existing delivery, and does not create another attempt.
+- [ ] Implement the worker flow in `architecture.md`: expire conditionally, release the volunteer, reassign or set `ATTEMPT_LIMIT`, then scan `RequestsByDispatch`. A retry that finds the offer already expired resumes through that scan when no replacement exists, and does nothing when a pending replacement is already the active delivery.
 - [ ] Allow a coordinator to name a volunteer only when `assignmentBlockReason = NO_ELIGIBLE_VOLUNTEER` and `attemptCount < 3`.
 - [ ] Reject a fourth attempt.
 - [ ] Keep inventory updates out of these functions.
 
-**Files:** `backend/src/handlers/assignments.py`, `backend/src/handlers/deliveries.py`, `backend/src/services/assignment.py`, `backend/src/services/expiry.py`, `backend/tests/test_assignment.py`, `backend/tests/test_expiry.py`, EventBridge resources in `infrastructure/template.yaml`.
+**Files:** `backend/src/handlers/allocations.py`, `backend/src/handlers/assignments.py`, `backend/src/handlers/deliveries.py`, `backend/src/services/assignment.py`, `backend/src/services/expiry.py`, `backend/tests/test_assignment.py`, `backend/tests/test_expiry.py`, EventBridge resources in `infrastructure/template.yaml`.
 
-**Tests:** reassignment leaves both inventory quantities unchanged; two workers produce one new active delivery; accept at `expiresAt` fails; accept versus expire yields one winner; attempt 4 is not created; a coordinator from another organisation cannot assign; a retried expire does not add an attempt.
+**Tests:** reassignment leaves both inventory quantities unchanged; two workers produce one new active delivery; accept at `expiresAt` fails; accept versus expire yields one winner; attempt 4 is not created; a coordinator from another organisation cannot assign; a retried expire does not create a second replacement when one already exists, and recovery creates exactly one replacement when the expire write committed and no replacement exists.
 
 **Definition of done:** `test_assignment.py` and `test_expiry.py` pass locally, and the template contains the schedule.
 
-**Exit criteria:** An expired offer can be reassigned safely without duplicate stock reservation or duplicate active assignments.
+**Acceptance criteria:** An expired offer can be reassigned safely without duplicate stock reservation or duplicate active assignments.
 
 ## 8. Phase 6 — Delivery completion and notifications
 
@@ -256,7 +257,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 - [ ] Implement completion from `data-model.md` section 6.E, including `IN_TRANSIT` as an optional preceding transition.
 - [ ] Release the volunteer lock and decrease `reservedQty` by `allocatedQuantity` once.
 - [ ] Set the request to `FULFILLED` and dispatch `COMPLETED`.
-- [ ] Implement coordinator release for `ALLOCATED` requests that are not delivered.
+- [ ] Implement coordinator release for an `ALLOCATED` request whose active delivery is absent, `PENDING_ACCEPTANCE`, `EXPIRED`, or `DECLINED`. Do not release after `ACCEPTED`, `IN_TRANSIT`, or `DELIVERED`. Release returns reserved stock once and does not create an attempt.
 - [ ] Create the SNS topic `WarmSignal-dev-ops`. Restrict `sns:Publish` to the notification role.
 - [ ] Subscribe the team's operational inboxes and complete the AWS confirmation links.
 - [ ] Publish only after `lastNotifiedEventKey` is stored, for allocation reserved, coordinator intervention, and delivery completed.
@@ -268,7 +269,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** the completion and release tests pass, and a confirmed inbox receives one message for a completed demo delivery.
 
-**Exit criteria:** A volunteer can complete a delivery and the system records the final state correctly.
+**Acceptance criteria:** A volunteer can complete a delivery and the system records the final state correctly.
 
 ## 9. Phase 7 — Frontend and integration
 
@@ -295,7 +296,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** the exit criteria are true on localhost against the API, and the smoke tests pass.
 
-**Exit criteria:** All three user roles can complete their intended workflows through the UI.
+**Acceptance criteria:** All three user roles can complete their intended workflows through the UI.
 
 ## 10. Phase 8 — CI/CD, security and deployment
 
@@ -333,7 +334,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** the exit criteria are met and the billing checklist is complete.
 
-**Exit criteria:** A reviewed PR can pass CI and the approved deployment workflow can deploy the MVP.
+**Acceptance criteria:** A reviewed PR can pass CI and the approved deployment workflow can deploy the MVP.
 
 ## 11. Phase 9 — End-to-end testing and demo
 
@@ -347,7 +348,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 - [ ] Requester creates a request.
 - [ ] Organisation adds matching inventory.
 - [ ] Coordinator reviews and approves a match.
-- [ ] Inventory is reserved exactly once, and the approval response contains no delivery yet or the following assignment call creates it.
+- [ ] Inventory is reserved exactly once. The approval response includes an assignment only when the follow-on assignment transaction created one. `assignment` is null when no volunteer is eligible. Replaying the same allocation key does not reserve again and does not create another attempt.
 - [ ] Volunteer accepts an offer.
 - [ ] Volunteer completes the delivery.
 - [ ] Request becomes fulfilled and `reservedQty` drops once.
@@ -365,7 +366,7 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Definition of done:** both developers have watched the same successful run, and the submission text matches it.
 
-**Exit criteria:** The team can demonstrate the complete happy path and the important failure/recovery paths reliably.
+**Acceptance criteria:** The team can demonstrate the complete happy path and the important failure/recovery paths reliably.
 
 ## 12. Branch and pull-request workflow
 
@@ -442,6 +443,7 @@ Signing means: the state machines, the four-table schema, the API, the 15-minute
 
 Read these against each other after any doc edit:
 
+- README describes the same three roles, the same split between allocation and assignment, and the same three-attempt cap. It does not invent local commands before Phase 1.
 - Status enums and dispatch values match in `architecture.md`, `data-model.md`, and `api.md`.
 - Allocation and assignment are separate transactions in all three.
 - Attempt cap is three, and `expiresAt` comparison matches (`>` to accept, `<=` to expire).

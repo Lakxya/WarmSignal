@@ -256,7 +256,7 @@ On success the handler commits the allocation transaction, then calls assignment
 
 When the reservation commits and no volunteer is available, `assignment` is `null`, `dispatchStatus` is `NEEDS_COORDINATOR`, and `assignmentBlockReason` is `NO_ELIGIBLE_VOLUNTEER`. The reservation remains.
 
-**200** for an idempotent replay. **409** using the codes in section 1 when a condition fails. A failed transaction leaves the previous quantities in place.
+**200** for an idempotent replay of the same key: the stored request, plus the existing delivery when `activeDeliveryId` is set. The replay does not run the allocation transaction again and does not create another attempt. A missing attempt after a committed reservation is resumed by the expiry worker, not by calling this route again. **409** using the codes in section 1 when a condition fails. A failed transaction leaves the previous quantities in place.
 
 ## 7. Deliveries and assignment
 

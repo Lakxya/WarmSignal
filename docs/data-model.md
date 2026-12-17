@@ -56,7 +56,7 @@ Indexes:
 - `volunteerPk`: `REGION#<region>#ROLE#VOLUNTEER`
 - `volunteerSk`: `AVAILABILITY#<availability>#<userId>`
 
-Used to find volunteers in a region with a given availability.
+Used to find volunteers in a region with a given availability. Any write that changes `availability` also rewrites `volunteerSk`, because that sort key contains the availability value.
 
 **ProfilesOrganisationIndex** — sparse, present only when `organisationId` is set.
 - `organisationPk`: `ORG#<organisationId>`
@@ -265,7 +265,7 @@ Delivery statuses:
 
 The transaction does not put a delivery row and does not update a profile. Failure of either condition cancels both writes.
 
-If the stored `allocationIdempotencyKey` already equals the caller's key, the handler returns the current request and does not start a second transaction.
+If the stored `allocationIdempotencyKey` already equals the caller's key, the handler returns the current request and, when `activeDeliveryId` is set, the existing delivery. It does not start another allocation transaction or another assignment transaction. A reservation whose assignment step never finished is resumed by the worker, not by replaying approval.
 
 ### B. Create an assignment attempt
 
@@ -278,7 +278,7 @@ Shared conditions and writes:
 
 1. Request condition: `status = ALLOCATED`, `attemptCount` equals the value read by the handler, `attemptCount < 3`, the volunteer id is not in `attemptedVolunteerIds`, and `activeDeliveryId` is absent or equals the expired or declined delivery being replaced. `ATTEMPT_LIMIT` never matches either entry.
 2. Volunteer condition: `role = VOLUNTEER`, `region` matches the request, `availability = AVAILABLE`, and `currentAssignmentId` is absent.
-3. Set the volunteer to `OFFERED` and set `currentAssignmentId` to the new delivery id.
+3. Set the volunteer to `OFFERED`, set `currentAssignmentId` to the new delivery id, and rewrite `volunteerSk`.
 4. Increment `attemptCount`, append the volunteer id, and set `activeDeliveryId` to the new delivery id.
 5. Put the delivery with `attribute_not_exists(deliveryId)`, `status = PENDING_ACCEPTANCE`, `expiresAt = now + 15 minutes`, `attemptNumber = attemptCount + 1`, and the expiry-index attributes.
 
@@ -290,7 +290,7 @@ Use a transaction:
 
 1. Delivery condition: `status = PENDING_ACCEPTANCE`, `volunteerId` is the caller's `sub`, and `expiresAt > now`. At `expiresAt == now` accept fails.
 2. Set `ACCEPTED` and remove `expiryPk` and `expirySk`.
-3. Volunteer condition: `currentAssignmentId` equals this delivery and `availability = OFFERED`. Set `availability = ASSIGNED`.
+3. Volunteer condition: `currentAssignmentId` equals this delivery and `availability = OFFERED`. Set `availability = ASSIGNED` and rewrite `volunteerSk`.
 
 A retry after a successful accept returns the accepted row. A concurrent expire loses if accept commits first, and accept loses if `expiresAt <= now` or the status is already `EXPIRED`.
 
@@ -304,6 +304,8 @@ Leave `activeDeliveryId` on this delivery id until the next assignment transacti
 
 Then create the next attempt when `attemptCount < 3`. Otherwise set `assignmentBlockReason = ATTEMPT_LIMIT` and `dispatchStatus = NEEDS_COORDINATOR`, and remove the `ASSIGNING` dispatch-index attributes.
 
+A second worker that loses the expire or decline condition does not write that delivery again. If the first worker recorded `EXPIRED` or `DECLINED` and stopped before creating the replacement, the `RequestsByDispatch` scan described in `architecture.md` creates that one replacement. The scan does not create a further attempt when `activeDeliveryId` already points at a `PENDING_ACCEPTANCE` row. Neither path updates inventory.
+
 ### E. Delivery completes
 
 The MVP delivers the full `allocatedQuantity`. There is no partial completion.
@@ -312,7 +314,7 @@ Use a transaction:
 
 1. Delivery condition: `status` is `ACCEPTED` or `IN_TRANSIT`, and the caller is `volunteerId` or a coordinator whose profile organisation matches `organisationId`.
 2. Set the delivery to `DELIVERED`.
-3. Volunteer condition: `currentAssignmentId` equals this delivery. Set `availability = AVAILABLE` and remove `currentAssignmentId`.
+3. Volunteer condition: `currentAssignmentId` equals this delivery. Set `availability = AVAILABLE`, remove `currentAssignmentId`, and rewrite `volunteerSk`.
 4. Inventory condition: `reservedQty >= allocatedQuantity`. Decrease `reservedQty` by that amount. Leave `availableQty` as it is. The goods have left stock.
 5. Request condition: `status = ALLOCATED` and `activeDeliveryId` equals this delivery. Set `FULFILLED` and dispatch `COMPLETED`, and remove the `ASSIGNING` index attributes. Leave `activeDeliveryId` so the completed attempt stays discoverable.
 
@@ -383,7 +385,7 @@ Any other pair is rejected. The frontend cannot post a raw status.
 | Event | `availableQty` | `reservedQty` |
 |---|---|---|
 | Create or positive restock | Increases | Unchanged |
-| Shrink stock | Decreases, floor 0, and only the unreserved quantity | Unchanged |
+| Shrink stock | Decreases only when the result stays at least 0; otherwise the write is rejected | Unchanged |
 | Allocation | Decreases by the request quantity | Increases by the same quantity |
 | Reassignment, accept, decline, expire | Unchanged | Unchanged |
 | Deliver | Unchanged | Decreases by `allocatedQuantity` |
@@ -396,7 +398,7 @@ Any other pair is rejected. The frontend cannot post a raw status.
 | `AVAILABLE` | `OFFERED` | Attempt created |
 | `OFFERED` | `ASSIGNED` | Accept commits |
 | `OFFERED` | `AVAILABLE` | Decline, expire, or cancel releases the lock |
-| `ASSIGNED` | `AVAILABLE` | Delivery completes or coordinator release after accept |
+| `ASSIGNED` | `AVAILABLE` | Delivery completes |
 | `AVAILABLE` | `UNAVAILABLE` | The volunteer updates their own profile |
 | `UNAVAILABLE` | `AVAILABLE` | The volunteer updates their own profile, and `currentAssignmentId` is empty |
 

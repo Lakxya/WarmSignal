@@ -165,9 +165,9 @@ The transaction:
 3. Decreases `availableQty` and increases `reservedQty` by the request quantity.
 4. Sets the request to `ALLOCATED`, dispatch state to `ASSIGNING`, and records the allocated inventory, organisation, and quantity.
 
-If any condition fails, none of the writes are applied. A repeated approval with the same `Idempotency-Key` returns the allocation already stored. A repeated approval with a different key, after the request is no longer `OPEN`, returns a conflict.
+If any condition fails, none of the writes are applied. A repeated approval with the same `Idempotency-Key` returns the allocation already stored and, when one exists, the current delivery. That replay does not start another allocation transaction and does not create another attempt. A repeated approval with a different key, after the request is no longer `OPEN`, returns a conflict.
 
-The handler then starts assignment as a second transaction. If that second step fails or the Lambda stops after the first transaction, the reservation remains and `activeDeliveryId` stays empty. The expiry worker's recovery query picks up `ASSIGNING` requests and continues assignment without touching inventory.
+The handler then starts assignment as a second transaction. If that second step fails or the Lambda stops after the first transaction, the reservation remains and `activeDeliveryId` stays empty. Replaying the approval key does not repair that gap. The expiry worker's recovery query picks up `ASSIGNING` requests and continues assignment without touching inventory.
 
 ## 6. Volunteer assignment and reassignment
 
@@ -200,7 +200,7 @@ The 15-minute rule is enforced on accept. The one-minute schedule only bounds ho
 For each due offer the worker:
 
 1. Queries the sparse pending-expiry index for `expiresAt` less than or equal to the current UTC second.
-2. Expires that delivery only if it is still `PENDING_ACCEPTANCE` and `expiresAt <= now`. A duplicate invocation fails the condition and stops work on that id.
+2. Expires that delivery only if it is still `PENDING_ACCEPTANCE` and `expiresAt <= now`. A duplicate invocation fails that condition and does not expire the row twice. It does not abandon the request: the `ASSIGNING` scan below still resumes reassignment when the active attempt is already `EXPIRED` or `DECLINED` and no replacement exists.
 3. Releases the volunteer when `currentAssignmentId` still matches.
 4. Reads `attemptCount`. Below 3, it runs the assignment transaction and does not update inventory. At 3, it sets `NEEDS_COORDINATOR` and `ATTEMPT_LIMIT`.
 5. Relies on the new delivery row as the audit record. The expired row remains.
