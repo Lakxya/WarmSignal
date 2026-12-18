@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  WarmSignal Phase 1 AWS SAM infrastructure skeleton (ap-south-1, dev).
-  Defines the HTTP API, Python 3.12 health Lambda, and the four on-demand
+  WarmSignal Phase 2A AWS SAM template (ap-south-1, dev).
+  Defines Cognito authentication, HTTP API JWT authorizer and CORS,
+  unauthenticated Python 3.12 health Lambda, and the four on-demand
   DynamoDB tables with their eleven GSIs per docs/data-model.md.
 
 Parameters:
@@ -12,6 +13,15 @@ Parameters:
     AllowedValues:
       - dev
     Description: Deployment environment identifier (MVP uses dev only).
+  CognitoDomainPrefix:
+    Type: String
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+    ConstraintDescription: >
+      Must be 3-63 lowercase letters, digits, or hyphens, starting and ending
+      with a letter or digit, and globally unique in the AWS Region.
+    Description: Globally unique Cognito Hosted UI domain prefix supplied at deploy time.
 
 Globals:
   Function:
@@ -23,13 +33,120 @@ Globals:
 
 Resources:
   # ---------------------------------------------------------------------------
-  # HTTP API (Phase 1 unauthenticated /health baseline; JWT authorizer in Phase 2)
+  # Amazon Cognito User Pool, Groups, Public SPA Client, and Hosted UI Domain
+  # ---------------------------------------------------------------------------
+  WarmSignalUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub WarmSignal-${EnvironmentName}-users
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+        - Name: name
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+
+  WarmSignalUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref WarmSignalUserPool
+
+  RequesterUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Requester
+      Description: Requesters creating and tracking winter aid requests
+      UserPoolId: !Ref WarmSignalUserPool
+
+  OrganisationUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Organisation
+      Description: Organisations owning inventory (coordinator is profile membershipRole)
+      UserPoolId: !Ref WarmSignalUserPool
+
+  VolunteerUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Volunteer
+      Description: Regional volunteers accepting and completing deliveries
+      UserPoolId: !Ref WarmSignalUserPool
+
+  WarmSignalSpaClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub WarmSignal-${EnvironmentName}-spa
+      UserPoolId: !Ref WarmSignalUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      SupportedIdentityProviders:
+        - COGNITO
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      CallbackURLs:
+        - http://localhost:5173/auth/callback
+      LogoutURLs:
+        - http://localhost:5173/
+
+  # ---------------------------------------------------------------------------
+  # HTTP API (Cognito JWT authorizer default; GET /health explicitly unauthenticated)
+  # Note: API Gateway validates issuer/signature/expiry/aud; backend must verify token_use=id.
   # ---------------------------------------------------------------------------
   WarmSignalHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: $default
-      Description: WarmSignal HTTP API (Phase 1 skeleton)
+      Description: WarmSignal HTTP API
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${WarmSignalUserPool}
+              audience:
+                - !Ref WarmSignalSpaClient
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - Idempotency-Key
+        AllowCredentials: false
+        MaxAge: 600
 
   # ---------------------------------------------------------------------------
   # Health Lambda + Dedicated Least-Privilege Role + 7-Day Log Group
@@ -86,6 +203,8 @@ Resources:
             ApiId: !Ref WarmSignalHttpApi
             Path: /health
             Method: GET
+            Auth:
+              Authorizer: NONE
 
   # ---------------------------------------------------------------------------
   # DynamoDB Tables (4 tables, 11 GSIs, On-Demand Billing, SSE enabled)
@@ -286,6 +405,18 @@ Outputs:
   HttpApiUrl:
     Description: Base invoke URL for the WarmSignal HTTP API
     Value: !Sub https://${WarmSignalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID for WarmSignal
+    Value: !Ref WarmSignalUserPool
+  CognitoSpaClientId:
+    Description: Public Cognito SPA App Client ID (no secret)
+    Value: !Ref WarmSignalSpaClient
+  CognitoIssuerUrl:
+    Description: Cognito User Pool JWT issuer URL
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${WarmSignalUserPool}
+  CognitoHostedUiDomain:
+    Description: Cognito Hosted UI base URL
+    Value: !Sub https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com
   HealthFunctionArn:
     Description: ARN of the WarmSignal health Lambda function
     Value: !GetAtt HealthFunction.Arn
