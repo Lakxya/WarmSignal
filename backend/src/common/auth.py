@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Any, Iterable
 
 from src.common.errors import ForbiddenError, UnauthenticatedError
 from src.common.time import utc_now
@@ -29,7 +30,7 @@ from src.models import Profile
 
 @dataclass(frozen=True)
 class AuthIdentity:
-    """Verified caller identity extracted from the local dev Bearer token."""
+    """Verified caller identity extracted from authorizer claims or local dev token."""
 
     user_id: str
     role: str
@@ -38,8 +39,16 @@ class AuthIdentity:
     region_hint: str | None = None
 
 
-def _resolve_role_from_groups(groups: Iterable[str]) -> tuple[str, tuple[str, ...]]:
-    group_tuple = tuple(g.strip() for g in groups if isinstance(g, str) and g.strip())
+def _resolve_role_from_groups(groups: Iterable[Any]) -> tuple[str, tuple[str, ...]]:
+    raw_items = list(groups)
+    if not raw_items:
+        raise ForbiddenError("Caller must belong to exactly one valid group (Requester, Organisation, or Volunteer).")
+    cleaned: list[str] = []
+    for item in raw_items:
+        if not isinstance(item, str) or not item.strip():
+            raise ForbiddenError("Caller group claim is invalid.")
+        cleaned.append(item.strip())
+    group_tuple = tuple(cleaned)
     if len(group_tuple) != 1:
         raise ForbiddenError("Caller must belong to exactly one valid group (Requester, Organisation, or Volunteer).")
     group = group_tuple[0]
@@ -47,6 +56,89 @@ def _resolve_role_from_groups(groups: Iterable[str]) -> tuple[str, tuple[str, ..
     if role is None:
         raise ForbiddenError("Caller group is not a recognised WarmSignal role.")
     return role, group_tuple
+
+
+def _normalize_group_claim(raw_groups: Any) -> list[Any]:
+    """Normalize `cognito:groups` from JWT claims or API Gateway HTTP API stringified lists."""
+    if raw_groups is None:
+        return []
+    if isinstance(raw_groups, list):
+        return raw_groups
+    if isinstance(raw_groups, str):
+        stripped = raw_groups.strip()
+        if not stripped:
+            return []
+        if stripped.startswith("[") and stripped.endswith("]"):
+            inner = stripped[1:-1].strip()
+            if not inner:
+                return []
+            if "," in inner:
+                return [part.strip().strip('"').strip("'") for part in inner.split(",")]
+            return [part.strip().strip('"').strip("'") for part in inner.split()]
+        if "," in stripped:
+            return [part.strip() for part in stripped.split(",")]
+        return [stripped]
+    raise ForbiddenError("Caller group claim is invalid.")
+
+
+def extract_identity_from_claims(claims: Mapping[str, Any]) -> AuthIdentity:
+    """Validate verified JWT claims (e.g. from API Gateway JWT authorizer) into an AuthIdentity."""
+    if not isinstance(claims, Mapping):
+        raise UnauthenticatedError("Invalid authentication token.")
+
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub.strip():
+        raise UnauthenticatedError("Authentication token is missing subject.")
+
+    exp = claims.get("exp")
+    if exp is not None:
+        if isinstance(exp, bool):
+            raise UnauthenticatedError("Invalid token expiration.")
+        if isinstance(exp, (int, float)):
+            exp_ts = float(exp)
+        elif isinstance(exp, str) and exp.strip():
+            try:
+                exp_ts = float(exp.strip())
+            except ValueError as exc:
+                raise UnauthenticatedError("Invalid token expiration.") from exc
+        else:
+            raise UnauthenticatedError("Invalid token expiration.")
+        if exp_ts <= utc_now().timestamp():
+            raise UnauthenticatedError("Authentication token has expired.")
+
+    groups = _normalize_group_claim(claims.get("cognito:groups"))
+    role, group_tuple = _resolve_role_from_groups(groups)
+    display_name_hint = claims.get("displayName") or claims.get("name")
+    region_hint = claims.get("region")
+    return AuthIdentity(
+        user_id=sub.strip(),
+        role=role,
+        groups=group_tuple,
+        display_name_hint=display_name_hint if isinstance(display_name_hint, str) else None,
+        region_hint=region_hint if isinstance(region_hint, str) else None,
+    )
+
+
+def extract_identity_from_authorizer_context(event: Mapping[str, Any]) -> AuthIdentity:
+    """Extract verified caller identity solely from API Gateway HTTP API JWT authorizer context.
+
+    Never reads or decodes an unverified `Authorization` header JWT.
+    """
+    if not isinstance(event, Mapping):
+        raise UnauthenticatedError("Missing authentication context.")
+    request_context = event.get("requestContext")
+    if not isinstance(request_context, Mapping):
+        raise UnauthenticatedError("Missing authentication context.")
+    authorizer = request_context.get("authorizer")
+    if not isinstance(authorizer, Mapping):
+        raise UnauthenticatedError("Missing authentication context.")
+    jwt_context = authorizer.get("jwt")
+    if not isinstance(jwt_context, Mapping):
+        raise UnauthenticatedError("Missing verified JWT authorizer context.")
+    claims = jwt_context.get("claims")
+    if not isinstance(claims, Mapping):
+        raise UnauthenticatedError("Missing verified JWT claims.")
+    return extract_identity_from_claims(claims)
 
 
 def _parse_json_claims(raw_json: str) -> AuthIdentity:
@@ -58,35 +150,7 @@ def _parse_json_claims(raw_json: str) -> AuthIdentity:
     if not isinstance(claims, dict):
         raise UnauthenticatedError("Invalid authentication token.")
 
-    sub = claims.get("sub")
-    if not isinstance(sub, str) or not sub.strip():
-        raise UnauthenticatedError("Authentication token is missing subject.")
-
-    exp = claims.get("exp")
-    if exp is not None:
-        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-            raise UnauthenticatedError("Invalid token expiration.")
-        if float(exp) <= utc_now().timestamp():
-            raise UnauthenticatedError("Authentication token has expired.")
-
-    raw_groups = claims.get("cognito:groups")
-    if isinstance(raw_groups, str):
-        groups = [raw_groups]
-    elif isinstance(raw_groups, list):
-        groups = [g for g in raw_groups if isinstance(g, str)]
-    else:
-        groups = []
-
-    role, group_tuple = _resolve_role_from_groups(groups)
-    display_name_hint = claims.get("displayName") or claims.get("name")
-    region_hint = claims.get("region")
-    return AuthIdentity(
-        user_id=sub.strip(),
-        role=role,
-        groups=group_tuple,
-        display_name_hint=display_name_hint if isinstance(display_name_hint, str) else None,
-        region_hint=region_hint if isinstance(region_hint, str) else None,
-    )
+    return extract_identity_from_claims(claims)
 
 
 def parse_dev_bearer_token(authorization_header: str | None) -> AuthIdentity:
@@ -119,6 +183,9 @@ def parse_dev_bearer_token(authorization_header: str | None) -> AuthIdentity:
 
     if token.startswith("{"):
         return _parse_json_claims(token)
+
+    if token.count(".") == 2:
+        raise UnauthenticatedError("Unverified JWT tokens are not accepted; use the API Gateway JWT authorizer.")
 
     try:
         padded = token + "=" * (-len(token) % 4)
