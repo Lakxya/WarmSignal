@@ -98,12 +98,12 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 **Current Git facts:** Checked-out branch is `lakshya`, tracking `origin/lakshya`. Commit `8f2ed13` (`docs: finalise WarmSignal architecture blueprint`) is on that branch and contains the six documents under `docs/`. `README.md` in that commit was still the original two-line stub. Later documentation edits on the working tree, including the README, still need a team commit. Do not treat an agent session as that commit. `main` and `origin/dinesh` are at `be6c546` and do not contain the blueprint. `origin/dinesh` has no unique commits. There is no `frontend` branch.
 
 **Tasks:**
-- [ ] Review `README.md`, `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`, `docs/security.md`, `docs/decisions.md`, and this plan.
-- [ ] Sign the checklist in section 14.
-- [ ] Open a pull request from `lakshya` into `main`. Review it. Merge it through GitHub. No direct push to `main`, and no agent merge.
-- [ ] Update `dinesh` from the new `main` (commands in section 12). `origin/dinesh` has no unique commits, so a merge is enough. Do not recreate the branch.
-- [ ] Confirm `lakshya` and `dinesh` track their remotes.
-- [ ] Agree the file boundaries in section 1.1.
+- [x] Review `README.md`, `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`, `docs/security.md`, `docs/decisions.md`, and this plan.
+- [x] Sign the checklist in section 14.
+- [x] Open a pull request from `lakshya` into `main`. Review it. Merge it through GitHub. No direct push to `main`, and no agent merge.
+- [x] Update `dinesh` from the new `main` (commands in section 12). `origin/dinesh` has no unique commits, so a merge is enough. Do not recreate the branch.
+- [x] Confirm `lakshya` and `dinesh` track their remotes.
+- [x] Agree the file boundaries in section 1.1.
 
 **Files:** documentation only. Application code and `infrastructure/template.yaml` stay empty in this phase.
 
@@ -124,15 +124,15 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 **Dependencies:** Phase 0 merged to `main`.
 
 **Tasks:**
-- [ ] Create the Python virtual environment and `backend/requirements.txt` plus `backend/requirements-dev.txt`.
-- [ ] Create the modules in section 1.1. `health.py` returns `{ "status": "ok" }`. Other handlers return `501` until their phase.
-- [ ] Add Pytest and `backend/tests/test_health.py`.
-- [ ] Create the Vite React application with Tailwind and routing.
-- [ ] Build shared navigation and a role-aware dashboard shell using fixture roles.
-- [ ] Replace the empty `infrastructure/template.yaml` with a SAM app that defines the HTTP API, the health function, and the four on-demand tables with the indexes in `data-model.md`. `sam validate` must pass.
-- [ ] Add `infrastructure/samconfig.toml` with stack name `warmsignal-dev` and region `ap-south-1`. No credentials in that file.
-- [ ] Extend `.gitignore` for `node_modules/`, `dist/`, `.aws-sam/`, and frontend env files. `.env` and Python caches are already ignored.
-- [ ] Add the concrete local commands to `README.md` once they are true.
+- [x] Create the Python virtual environment and `backend/requirements.txt` plus `backend/requirements-dev.txt`.
+- [x] Create the modules in section 1.1. `health.py` returns `{ "status": "ok" }`. Other handlers return `501` until their phase.
+- [x] Add Pytest and `backend/tests/test_health.py`.
+- [x] Create the Vite React application with Tailwind and routing.
+- [x] Build shared navigation and a role-aware dashboard shell using fixture roles.
+- [x] Replace the empty `infrastructure/template.yaml` with a SAM app that defines the HTTP API, the health function, and the four on-demand tables with the indexes in `data-model.md`. `sam validate` must pass.
+- [x] Add `infrastructure/samconfig.toml` with stack name `warmsignal-dev` and region `ap-south-1`. No credentials in that file.
+- [x] Extend `.gitignore` for `node_modules/`, `dist/`, `.aws-sam/`, and frontend env files. `.env` and Python caches are already ignored.
+- [x] Add the concrete local commands to `README.md` once they are true.
 
 **Files:** the tree in section 1.1, `frontend/**`, `infrastructure/template.yaml`, `infrastructure/samconfig.toml`, `.gitignore`, `README.md`.
 
@@ -154,10 +154,10 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 - [ ] Create the user pool and a public app client with no secret. Enable email verification. Set the Hosted UI callback to `http://localhost:5173/auth/callback` for dev.
 - [ ] Configure groups `Requester`, `Organisation`, and `Volunteer` only.
 - [ ] Configure the HTTP API JWT authorizer for the ID token (`aud` = app client id, issuer in `ap-south-1`). Leave `GET /health` without an authorizer.
-- [ ] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
-- [ ] On first load, create the profile from the token. An organisation profile generates `organisationId` and sets `membershipRole = coordinator`.
-- [ ] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
-- [ ] Ignore `role`, `organisationId`, and `membershipRole` in the body.
+- [x] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
+- [x] On first load, create the profile from the token. An organisation profile generates `organisationId` and sets `membershipRole = coordinator`.
+- [x] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
+- [x] Ignore `role`, `organisationId`, and `membershipRole` in the body.
 
 **Files:** `infrastructure/template.yaml`, `backend/src/handlers/profiles.py`, `backend/src/common/auth.py`, `backend/src/repositories/profiles_repo.py`, `backend/tests/test_authz.py`.
 
