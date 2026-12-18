@@ -69,7 +69,7 @@ def validate_uuid(value: Any, field_name: str = "id") -> str:
 
 def validate_region(value: Any) -> str:
     """Validate `region` against `^[A-Z][A-Z0-9]{1,31}$`."""
-    if not isinstance(value, str) or not REGION_PATTERN.match(value):
+    if not isinstance(value, str) or not REGION_PATTERN.fullmatch(value):
         raise ValidationError("region must match ^[A-Z][A-Z0-9]{1,31}$ (e.g. BHOPAL).")
     return value
 

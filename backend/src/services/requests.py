@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.common.auth import require_coordinator, require_role
-from src.common.errors import ConflictError, IllegalTransitionError, NotFoundError
+from src.common.errors import ConflictError, ForbiddenError, IllegalTransitionError, NotFoundError
 from src.common.logging import log_event
 from src.common.responses import paginate_items
 from src.common.time import utc_now_str
@@ -123,8 +123,10 @@ class RequestService:
     ) -> tuple[list[SupplyRequest], str | None]:
         """List open proposals targeted at the caller's organisation."""
         require_role(caller, "ORGANISATION")
+        if not caller.organisation_id:
+            raise ForbiddenError("Caller does not belong to an organisation.")
         page_limit = validate_limit(limit)
-        items = self._requests_repo.list_proposals_by_org(caller.organisation_id or "")
+        items = self._requests_repo.list_proposals_by_org(caller.organisation_id)
         return paginate_items(items, page_limit, next_token)
 
     def list_organisation_dispatch(
@@ -137,10 +139,12 @@ class RequestService:
     ) -> tuple[list[SupplyRequest], str | None]:
         """List allocated requests for the caller's organisation, optionally filtered by dispatch status."""
         require_role(caller, "ORGANISATION")
+        if not caller.organisation_id:
+            raise ForbiddenError("Caller does not belong to an organisation.")
         status_filter = validate_dispatch_status_filter(dispatch_status)
         page_limit = validate_limit(limit)
         items = self._requests_repo.list_by_allocated_org(
-            caller.organisation_id or "",
+            caller.organisation_id,
             dispatch_status=status_filter,
         )
         return paginate_items(items, page_limit, next_token)
@@ -154,10 +158,14 @@ class RequestService:
         if caller.role == "REQUESTER" and req.requester_id == caller.user_id:
             return req
 
-        if caller.role == "ORGANISATION" and caller.organisation_id in {
-            req.proposed_organisation_id,
-            req.allocated_organisation_id,
-        }:
+        if (
+            caller.role == "ORGANISATION"
+            and caller.organisation_id
+            and caller.organisation_id in {
+                req.proposed_organisation_id,
+                req.allocated_organisation_id,
+            }
+        ):
             return req
 
         if caller.role == "VOLUNTEER":
@@ -222,7 +230,7 @@ class RequestService:
         require_role(caller, "ORGANISATION")
         with self._tx.atomic():
             req = self._requests_repo.get_by_id(request_id)
-            if req is None or req.proposed_organisation_id != caller.organisation_id:
+            if req is None or not caller.organisation_id or req.proposed_organisation_id != caller.organisation_id:
                 raise NotFoundError("Proposal not found.")
             require_coordinator(caller, req.proposed_organisation_id)
 

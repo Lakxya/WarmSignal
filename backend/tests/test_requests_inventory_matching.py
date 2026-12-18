@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 from fastapi.testclient import TestClient
 
+from src.common.errors import ForbiddenError, NotFoundError
+from src.container import AppContainer
+from src.models import Profile
 from tests.conftest import auth_header, new_uuid
 
 
@@ -240,3 +246,413 @@ def test_request_pagination_visibility_and_cancellation(client: TestClient, cloc
     cancel_again = client.post(f"/requests/{created_ids[0]}/cancel", headers=req1)
     assert cancel_again.status_code == 409
     assert cancel_again.json()["error"] == "ILLEGAL_TRANSITION"
+
+
+def test_inventory_body_ignores_forged_fields_and_preserves_reserved_qty_on_patch(
+    client: TestClient,
+    container: AppContainer,
+) -> None:
+    org1_headers = auth_header("org-1", "Organisation")
+    req_headers = auth_header("req-1", "Requester")
+
+    org1_profile = client.get("/profiles/me", headers=org1_headers).json()
+
+    # Invalid create payloads -> 400 VALIDATION_ERROR
+    for bad_body in [
+        {"region": "BHOPAL\n", "itemType": "BLANKETS", "availableQty": 10},
+        {"region": "A", "itemType": "BLANKETS", "availableQty": 10},
+        {"region": "A" * 33, "itemType": "BLANKETS", "availableQty": 10},
+        {"region": "BHOPAL", "itemType": "TENTS", "availableQty": 10},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": -1},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": True},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 10.5},
+    ]:
+        bad_res = client.post("/inventory", headers=org1_headers, json=bad_body)
+        assert bad_res.status_code == 400
+        assert bad_res.json()["error"] == "VALIDATION_ERROR"
+
+    # Forged organisationId and reservedQty in body must be ignored
+    created = client.post(
+        "/inventory",
+        headers=org1_headers,
+        json={
+            "region": "BHOPAL",
+            "itemType": "BLANKETS",
+            "availableQty": 50,
+            "organisationId": "ORG_FORGED",
+            "reservedQty": 25,
+        },
+    )
+    assert created.status_code == 201
+    inv = created.json()
+    assert inv["organisationId"] == org1_profile["organisationId"]
+    assert inv["reservedQty"] == 0
+    for internal_key in ("regionItemPk", "regionItemSk", "orgInventoryPk", "orgInventorySk"):
+        assert internal_key not in inv
+    inv_id = inv["inventoryId"]
+
+    # Create and allocate a request so reservedQty > 0
+    req = client.post(
+        "/requests",
+        headers={**req_headers, "Idempotency-Key": new_uuid()},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 20},
+    ).json()
+    alloc = client.post(
+        f"/requests/{req['requestId']}/allocation",
+        headers={**org1_headers, "Idempotency-Key": new_uuid()},
+    )
+    assert alloc.status_code == 200
+
+    # Ordinary stock adjustments (+ and -) must NEVER modify reservedQty or immutable fields
+    up = client.patch(
+        f"/inventory/{inv_id}",
+        headers=org1_headers,
+        json={
+            "availableQtyDelta": 15,
+            "reservedQty": 0,
+            "region": "DELHI",
+            "itemType": "FOOD_PACKS",
+            "organisationId": "ORG_FORGED",
+        },
+    )
+    assert up.status_code == 200
+    assert up.json()["availableQty"] == 45
+    assert up.json()["reservedQty"] == 20
+    assert up.json()["region"] == "BHOPAL"
+    assert up.json()["itemType"] == "BLANKETS"
+    assert up.json()["organisationId"] == org1_profile["organisationId"]
+
+    down = client.patch(f"/inventory/{inv_id}", headers=org1_headers, json={"availableQtyDelta": -5})
+    assert down.status_code == 200
+    assert down.json()["availableQty"] == 40
+    assert down.json()["reservedQty"] == 20
+
+    # Out-of-bounds, bool, float, or excessive negative deltas must fail without changing quantities
+    for bad_delta in [-1001, 1001, False, 5.5, -41]:
+        bad_patch = client.patch(
+            f"/inventory/{inv_id}",
+            headers=org1_headers,
+            json={"availableQtyDelta": bad_delta},
+        )
+        assert bad_patch.status_code == 400
+        assert bad_patch.json()["error"] == "VALIDATION_ERROR"
+
+    after = client.get(f"/inventory/{inv_id}", headers=org1_headers).json()
+    assert after["availableQty"] == 40
+    assert after["reservedQty"] == 20
+
+    # Missing organisationId on an ORGANISATION profile must be rejected
+    orphan_caller = Profile(user_id="org-orphan", role="ORGANISATION", display_name="Orphan", organisation_id=None)
+    with pytest.raises(ForbiddenError):
+        container.inventory.create_inventory(
+            orphan_caller, region="BHOPAL", item_type="BLANKETS", available_qty=5
+        )
+    with pytest.raises(ForbiddenError):
+        container.inventory.list_organisation_inventory(orphan_caller)
+    with pytest.raises(NotFoundError):
+        container.inventory.get_inventory(orphan_caller, inv_id)
+
+
+def test_matching_selects_highest_sufficient_quantity_and_enforces_rejection_cap(
+    client: TestClient,
+    container: AppContainer,
+) -> None:
+    org_headers = auth_header("org-1", "Organisation")
+    req_headers = auth_header("req-1", "Requester")
+
+    # Insufficient matching row, lower sufficient row, highest sufficient row, wrong itemType, wrong region
+    client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 10},
+    )
+    client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 30},
+    )
+    best = client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 60},
+    ).json()
+    client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "BHOPAL", "itemType": "WARM_CLOTHING", "availableQty": 100},
+    )
+    client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "JAIPUR", "itemType": "BLANKETS", "availableQty": 100},
+    )
+
+    req_res = client.post(
+        "/requests",
+        headers={**req_headers, "Idempotency-Key": new_uuid()},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 25},
+    )
+    assert req_res.status_code == 201
+    req = req_res.json()
+    assert req["matchStatus"] == "PENDING"
+    assert req["proposedInventoryId"] == best["inventoryId"]
+
+    stored_best = container.inventory_repo.get_by_id(best["inventoryId"])
+    assert stored_best is not None
+    assert stored_best.available_qty == 60
+    assert stored_best.reserved_qty == 0
+
+    # Verify max 10 rejected inventory IDs limit -> 409 CONFLICT
+    stored_req = container.requests_repo.get_by_id(req["requestId"])
+    assert stored_req is not None
+    stored_req.rejected_inventory_ids = [f"inv-{i}" for i in range(10)]
+    container.requests_repo.save(stored_req)
+
+    cap_res = client.post(f"/requests/{req['requestId']}/proposal/reject", headers=org_headers)
+    assert cap_res.status_code == 409
+    assert cap_res.json()["error"] == "CONFLICT"
+
+
+def test_request_edge_validation_concurrent_idempotency_and_response_contract(
+    client: TestClient,
+    container: AppContainer,
+) -> None:
+    req1_headers = auth_header("req-1", "Requester")
+    req2_headers = auth_header("req-2", "Requester")
+
+    # Invalid Idempotency-Key UUID
+    bad_key = client.post(
+        "/requests",
+        headers={**req1_headers, "Idempotency-Key": "not-a-uuid"},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 5},
+    )
+    assert bad_key.status_code == 400
+    assert bad_key.json()["error"] == "VALIDATION_ERROR"
+
+    # Additional edge validation checks (newline in region, length, hyphen, negative/false/float qty)
+    for bad_body in [
+        {"region": "BHOPAL\n", "itemType": "BLANKETS", "quantity": 5},
+        {"region": "A", "itemType": "BLANKETS", "quantity": 5},
+        {"region": "A" * 33, "itemType": "BLANKETS", "quantity": 5},
+        {"region": "BHOPAL-1", "itemType": "BLANKETS", "quantity": 5},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "quantity": -5},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "quantity": False},
+        {"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 5.5},
+    ]:
+        res = client.post(
+            "/requests",
+            headers={**req1_headers, "Idempotency-Key": new_uuid()},
+            json=bad_body,
+        )
+        assert res.status_code == 400
+        assert res.json()["error"] == "VALIDATION_ERROR"
+
+    # Concurrent duplicate Idempotency-Key calls yield exactly one 201 and remaining 200
+    shared_key = new_uuid()
+    payload = {"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 10}
+
+    def submit(_: int) -> tuple[int, dict]:
+        r = client.post("/requests", headers={**req1_headers, "Idempotency-Key": shared_key}, json=payload)
+        return r.status_code, r.json()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(submit, range(4)))
+
+    statuses = sorted(code for code, _ in results)
+    assert statuses == [200, 200, 200, 201]
+    assert {body["requestId"] for _, body in results} == {shared_key}
+    assert len(container.store.requests) == 1
+
+    # Response omits internal index / idempotency / notification attributes
+    sample = results[0][1]
+    for internal_key in (
+        "requesterPk",
+        "requesterSk",
+        "proposalPk",
+        "proposalSk",
+        "allocatedOrgPk",
+        "allocatedOrgSk",
+        "dispatchPk",
+        "dispatchSk",
+        "allocationIdempotencyKey",
+        "lastNotifiedEventKey",
+    ):
+        assert internal_key not in sample
+
+    # Different requester reusing the same Idempotency-Key -> 409 CONFLICT
+    hijack = client.post(
+        "/requests",
+        headers={**req2_headers, "Idempotency-Key": shared_key},
+        json=payload,
+    )
+    assert hijack.status_code == 409
+    assert hijack.json()["error"] == "CONFLICT"
+
+
+def test_inventory_pagination_and_invalid_pagination_params(client: TestClient) -> None:
+    org1 = auth_header("org-1", "Organisation")
+    org2 = auth_header("org-2", "Organisation")
+    req1 = auth_header("req-1", "Requester")
+
+    for qty in (10, 20, 30):
+        r = client.post(
+            "/inventory",
+            headers=org1,
+            json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": qty},
+        )
+        assert r.status_code == 201
+    # Org 2 item must never appear in Org 1 listing
+    client.post(
+        "/inventory",
+        headers=org2,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 99},
+    )
+
+    page1 = client.get("/organisations/me/inventory?limit=2", headers=org1).json()
+    assert len(page1["items"]) == 2
+    assert page1["nextToken"] is not None
+
+    page2 = client.get(
+        f"/organisations/me/inventory?limit=2&nextToken={page1['nextToken']}",
+        headers=org1,
+    ).json()
+    assert len(page2["items"]) == 1
+    assert page2["nextToken"] is None
+
+    all_ids = {i["inventoryId"] for i in page1["items"] + page2["items"]}
+    assert len(all_ids) == 3
+
+    # Invalid limit and nextToken rejected with 400 VALIDATION_ERROR on both list routes
+    for path, headers in [("/requests/mine", req1), ("/organisations/me/inventory", org1)]:
+        for bad_query in ["limit=0", "limit=51", "limit=-1", "limit=abc", "limit=true", "limit=false", "nextToken=!!!"]:
+            bad_res = client.get(f"{path}?{bad_query}", headers=headers)
+            assert bad_res.status_code == 400
+            assert bad_res.json()["error"] == "VALIDATION_ERROR"
+
+
+def test_request_visibility_rules_cancellation_guards_and_unauthenticated_access(
+    client: TestClient,
+    container: AppContainer,
+    bootstrap_profile,
+) -> None:
+    req1 = auth_header("req-1", "Requester")
+    req2 = auth_header("req-2", "Requester")
+    org1 = auth_header("org-1", "Organisation")
+    org2 = auth_header("org-2", "Organisation")
+    vol1 = auth_header("vol-1", "Volunteer")
+    vol2 = auth_header("vol-2", "Volunteer")
+    bootstrap_profile("vol-1", "Volunteer", "Vol One", "BHOPAL")
+    bootstrap_profile("vol-2", "Volunteer", "Vol Two", "BHOPAL")
+
+    # Missing Authorization header on Phase 3 endpoints -> 401
+    for method, path in [
+        ("POST", "/requests"),
+        ("GET", "/requests/mine"),
+        ("GET", "/requests/some-id"),
+        ("POST", "/requests/some-id/cancel"),
+        ("POST", "/requests/some-id/match"),
+        ("POST", "/requests/some-id/proposal/reject"),
+        ("POST", "/inventory"),
+        ("GET", "/organisations/me/inventory"),
+        ("GET", "/inventory/some-id"),
+        ("PATCH", "/inventory/some-id"),
+    ]:
+        res = client.request(method, path, json={} if method in {"POST", "PATCH"} else None)
+        assert res.status_code == 401
+        assert res.json()["error"] == "UNAUTHENTICATED"
+
+    client.post(
+        "/inventory",
+        headers=org1,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 50},
+    )
+
+    # Unmatched request cannot be viewed by an ORGANISATION profile with organisation_id=None
+    unmatched = client.post(
+        "/requests",
+        headers={**req1, "Idempotency-Key": new_uuid()},
+        json={"region": "JAIPUR", "itemType": "BLANKETS", "quantity": 5},
+    ).json()
+    orphan_org = Profile(user_id="org-none", role="ORGANISATION", display_name="NoOrg", organisation_id=None)
+    with pytest.raises(NotFoundError):
+        container.requests.get_request_for_caller(orphan_org, unmatched["requestId"])
+
+    # Matched request visibility: owner, proposed org -> 200; unrelated org, unassigned volunteer -> 404
+    req = client.post(
+        "/requests",
+        headers={**req1, "Idempotency-Key": new_uuid()},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 10},
+    ).json()
+    assert client.get(f"/requests/{req['requestId']}", headers=req1).status_code == 200
+    assert client.get(f"/requests/{req['requestId']}", headers=org1).status_code == 200
+    assert client.get(f"/requests/{req['requestId']}", headers=org2).status_code == 404
+    assert client.get(f"/requests/{req['requestId']}", headers=vol1).status_code == 404
+
+    # Another requester cannot cancel -> 404
+    assert client.post(f"/requests/{req['requestId']}/cancel", headers=req2).status_code == 404
+
+    # Cancel removes request from proposed org's proposal queue
+    assert len(client.get("/organisations/me/proposals", headers=org1).json()["items"]) == 1
+    assert client.post(f"/requests/{req['requestId']}/cancel", headers=req1).status_code == 200
+    assert len(client.get("/organisations/me/proposals", headers=org1).json()["items"]) == 0
+
+    # Allocate a second request -> assigned volunteer can view, other volunteer gets 404, requester cannot cancel
+    req_alloc = client.post(
+        "/requests",
+        headers={**req1, "Idempotency-Key": new_uuid()},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 10},
+    ).json()
+    alloc_res = client.post(
+        f"/requests/{req_alloc['requestId']}/allocation",
+        headers={**org1, "Idempotency-Key": new_uuid()},
+    )
+    assert alloc_res.status_code == 200
+    assigned_vol_id = alloc_res.json()["assignment"]["volunteerId"]
+    assigned_headers = vol1 if assigned_vol_id == "vol-1" else vol2
+    other_headers = vol2 if assigned_vol_id == "vol-1" else vol1
+
+    assert client.get(f"/requests/{req_alloc['requestId']}", headers=assigned_headers).status_code == 200
+    assert client.get(f"/requests/{req_alloc['requestId']}", headers=other_headers).status_code == 404
+
+    cancel_allocated = client.post(f"/requests/{req_alloc['requestId']}/cancel", headers=req1)
+    assert cancel_allocated.status_code == 409
+    assert cancel_allocated.json()["error"] == "ILLEGAL_TRANSITION"
+
+
+def test_transaction_manager_rollback_on_failure(client: TestClient, container: AppContainer) -> None:
+    org_headers = auth_header("org-1", "Organisation")
+    req_headers = auth_header("req-1", "Requester")
+
+    inv = client.post(
+        "/inventory",
+        headers=org_headers,
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 50},
+    ).json()
+    req = client.post(
+        "/requests",
+        headers={**req_headers, "Idempotency-Key": new_uuid()},
+        json={"region": "BHOPAL", "itemType": "BLANKETS", "quantity": 10},
+    ).json()
+
+    inv_id = inv["inventoryId"]
+    req_id = req["requestId"]
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with container.tx.atomic():
+            stored_inv = container.inventory_repo.get_by_id(inv_id)
+            assert stored_inv is not None
+            stored_inv.available_qty = 0
+            stored_inv.reserved_qty = 50
+            container.inventory_repo.save(stored_inv)
+
+            with container.tx.atomic():
+                stored_req = container.requests_repo.get_by_id(req_id)
+                assert stored_req is not None
+                stored_req.status = "ALLOCATED"
+                container.requests_repo.save(stored_req)
+                raise RuntimeError("boom")
+
+    inv_after = container.inventory_repo.get_by_id(inv_id)
+    req_after = container.requests_repo.get_by_id(req_id)
+    assert inv_after is not None and inv_after.available_qty == 50 and inv_after.reserved_qty == 0
+    assert req_after is not None and req_after.status == "OPEN"

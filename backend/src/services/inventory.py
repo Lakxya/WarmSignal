@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.common.auth import require_role
-from src.common.errors import NotFoundError
+from src.common.errors import ForbiddenError, NotFoundError
 from src.common.logging import log_event
 from src.common.responses import paginate_items
 from src.common.time import utc_now_str
@@ -39,6 +39,8 @@ class InventoryService:
     ) -> InventoryItem:
         """Create a new inventory row scoped to the caller's organisation."""
         require_role(caller, "ORGANISATION")
+        if not caller.organisation_id:
+            raise ForbiddenError("Caller does not belong to an organisation.")
         valid_region = validate_region(region)
         valid_item_type = validate_item_type(item_type)
         valid_qty = validate_initial_available_qty(available_qty)
@@ -46,7 +48,7 @@ class InventoryService:
         now = utc_now_str()
         item = InventoryItem(
             inventory_id=str(uuid4()),
-            organisation_id=caller.organisation_id or "",
+            organisation_id=caller.organisation_id,
             region=valid_region,
             item_type=valid_item_type,
             available_qty=valid_qty,
@@ -73,13 +75,15 @@ class InventoryService:
     ) -> tuple[list[InventoryItem], str | None]:
         """List paginated inventory rows for the caller's organisation."""
         require_role(caller, "ORGANISATION")
+        if not caller.organisation_id:
+            raise ForbiddenError("Caller does not belong to an organisation.")
         page_limit = validate_limit(limit)
-        items = self._inventory_repo.list_by_organisation(caller.organisation_id or "")
+        items = self._inventory_repo.list_by_organisation(caller.organisation_id)
         return paginate_items(items, page_limit, next_token)
 
     def get_inventory(self, caller: Profile, inventory_id: str) -> InventoryItem:
         """Return an inventory row only to members of its owning organisation."""
-        if caller.role != "ORGANISATION":
+        if caller.role != "ORGANISATION" or not caller.organisation_id:
             raise NotFoundError("Inventory record not found.")
         item = self._inventory_repo.get_by_id(inventory_id)
         if item is None or item.organisation_id != caller.organisation_id:
@@ -96,6 +100,8 @@ class InventoryService:
         """Adjust unreserved `available_qty` atomically without altering `reserved_qty`."""
         require_role(caller, "ORGANISATION")
         with self._tx.atomic():
+            if not caller.organisation_id:
+                raise NotFoundError("Inventory record not found.")
             item = self._inventory_repo.get_by_id(inventory_id)
             if item is None or item.organisation_id != caller.organisation_id:
                 raise NotFoundError("Inventory record not found.")

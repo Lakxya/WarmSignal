@@ -177,13 +177,13 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 
 **Tasks:**
 - [ ] Implement request and inventory repositories, including the GSIs in `data-model.md`.
-- [ ] Implement create, get, list-mine, and cancel for requests. Cancel succeeds only for `OPEN`.
-- [ ] Persist the proposal on create. Implement dismiss and rematch.
-- [ ] Implement inventory create, list-by-organisation, get, and `availableQtyDelta` update.
-- [ ] Enforce organisation ownership from the profile, not the body.
-- [ ] Validate the enums, quantity range, and region pattern from `api.md`.
-- [ ] Paginate list endpoints with `nextToken`.
-- [ ] Add tests for invalid quantities, unsupported item types, cross-organisation reads, and a retry of the same `Idempotency-Key`.
+- [x] Implement create, get, list-mine, and cancel for requests. Cancel succeeds only for `OPEN`.
+- [x] Persist the proposal on create. Implement dismiss and rematch.
+- [x] Implement inventory create, list-by-organisation, get, and `availableQtyDelta` update.
+- [x] Enforce organisation ownership from the profile, not the body.
+- [x] Validate the enums, quantity range, and region pattern from `api.md`.
+- [x] Paginate list endpoints with `nextToken`.
+- [x] Add tests for invalid quantities, unsupported item types, cross-organisation reads, and a retry of the same `Idempotency-Key`.
 
 **Files:** `backend/src/handlers/requests.py`, `backend/src/handlers/inventory.py`, `backend/src/services/matching.py`, `backend/src/common/validation.py`, the request and inventory repositories, `backend/tests/test_matching.py`, `backend/tests/test_validation.py`.
 
