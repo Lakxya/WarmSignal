@@ -22,6 +22,8 @@ The frontend is a public SPA client. The user-pool id, app client id, API URL, a
 
 - Email verification is on. The three groups are `Requester`, `Organisation`, and `Volunteer`.
 - Handlers require exactly one of those groups and a profile role that matches it.
+- First-call profile bootstrap (`GET /profiles/me`) sets `userId` from Cognito `sub`, derives `role` from the single valid group, resolves `displayName` from the trimmed Cognito `name` (1–80 characters) or otherwise the trimmed email prefix before `@` (1–80 characters)—returning `400 VALIDATION_ERROR` without creating the profile if neither is valid, without silent truncation—and leaves `region` initially unset (`null`).
+- Server-side region prerequisite: Lambda handlers must reject `POST /requests` (Requester), `POST /inventory` (Organisation), and `POST /deliveries/{deliveryId}/accept` (Volunteer) with `400 VALIDATION_ERROR` (`"Set your region in your profile before performing this action."`) unless the caller's profile already has a valid `region` set through `PUT /profiles/me`. Frontend checks are UI guidance only, not authorization controls.
 - Coordinator permission is `membershipRole = coordinator` on the profile, plus `organisationId` equal to the resource's organisation. It is not a Cognito group.
 - The first organisation user becomes the coordinator of a new `organisationId`. Extra members are not issued in the MVP.
 - Cross-organisation reads and writes return `404`.

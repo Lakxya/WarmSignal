@@ -82,7 +82,7 @@ flowchart LR
 ### Organisation coordinator
 A coordinator is an organisation member whose profile has `membershipRole = coordinator`. Coordinator is not a fourth Cognito group and not a platform-wide role.
 
-Cognito groups are `Requester`, `Organisation`, and `Volunteer`. The profile stores the same role as `REQUESTER`, `ORGANISATION`, or `VOLUNTEER`. The API reads the group from the ID token and loads the profile by `sub`. The two must agree. A caller with multiple groups is rejected until the pool configuration is corrected.
+Cognito groups are `Requester`, `Organisation`, and `Volunteer`. The profile stores the same role as `REQUESTER`, `ORGANISATION`, or `VOLUNTEER`. The API reads the group from the ID token and loads the profile by `sub`. The two must agree. A caller with multiple groups is rejected until the pool configuration is corrected. First-time profile bootstrap resolves `displayName` from the trimmed Cognito `name` (1–80 characters) or otherwise the trimmed email prefix before `@` (1–80 characters), returning `400 VALIDATION_ERROR` without creating the profile if neither is valid, and leaves `region` unset until the user sets it through `PUT /profiles/me`. Volunteer index attributes (`volunteerPk`, `volunteerSk`) are omitted while `region` is unset and populated per `data-model.md` once a valid `region` is saved.
 
 In addition to organisation permissions, a coordinator can:
 - Approve a proposed allocation for their own organisation, or dismiss that proposal so the matcher can try another organisation.
@@ -237,6 +237,7 @@ The SPA app client has no client secret.
 
 Lambda handlers must additionally verify:
 - The caller's role.
+- That the caller's profile `region` is set via `PUT /profiles/me` before creating requests (`POST /requests`), publishing inventory (`POST /inventory`), or accepting delivery offers (`POST /deliveries/{deliveryId}/accept`), returning `400 VALIDATION_ERROR` otherwise.
 - Ownership of the requested resource.
 - Organisation membership.
 - Coordinator permission where required.

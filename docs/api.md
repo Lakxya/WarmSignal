@@ -88,9 +88,17 @@ No authentication.
 
 ### `GET /profiles/me`
 
-Any authenticated role. Creates the profile on first call.
+Any authenticated role. Creates the profile on first call:
 
-Organisation bootstrap: new `organisationId`, `membershipRole = coordinator`, `role = ORGANISATION`. Requester and volunteer profiles omit organisation fields. Volunteers start `availability = AVAILABLE`.
+- `userId` comes from Cognito `sub`.
+- `role` is derived from the single valid Cognito group (`Requester` → `REQUESTER`, `Organisation` → `ORGANISATION`, `Volunteer` → `VOLUNTEER`).
+- `displayName` resolution order:
+  1. Prefer the trimmed Cognito `name` attribute when it is 1–80 characters.
+  2. Otherwise, use the trimmed email prefix (the part before `@`) when it is 1–80 characters.
+  3. If neither candidate is valid, return **400 `VALIDATION_ERROR`** and do not create the profile. Do not silently truncate names or invent another fallback.
+- `region` is initially unset (`null`). No default region is invented.
+- Organisation bootstrap: generates a new `organisationId` and sets `membershipRole = coordinator`.
+- Requester and volunteer profiles omit organisation fields. Volunteers start `availability = AVAILABLE`, and `ProfilesVolunteerIndex` attributes (`volunteerPk`, `volunteerSk`) are omitted while `region` is unset (never written with `None`, `null`, or any placeholder).
 
 **200**
 
@@ -101,7 +109,7 @@ Organisation bootstrap: new `organisationId`, `membershipRole = coordinator`, `r
   "membershipRole": "coordinator",
   "organisationId": "ORG_123",
   "displayName": "Demo Organisation",
-  "region": "BHOPAL",
+  "region": null,
   "availability": null
 }
 ```
@@ -114,7 +122,7 @@ Any authenticated role. Body:
 { "displayName": "Demo Organisation", "region": "BHOPAL", "availability": "UNAVAILABLE" }
 ```
 
-`displayName` and `region` may be sent by any role. `availability` may be `AVAILABLE` or `UNAVAILABLE` and only for volunteers, and only when `currentAssignmentId` is empty. Other profile fields in the body do not change stored values.
+`displayName` and `region` may be sent by any role. A user must set `region` through `PUT /profiles/me` before a Requester can submit a request (`POST /requests`), an Organisation can publish inventory (`POST /inventory`), or a Volunteer can accept an offer (`POST /deliveries/{deliveryId}/accept`); calling those routes without a profile `region` returns **400 `VALIDATION_ERROR`** (`"Set your region in your profile before performing this action."`). When a volunteer saves a valid `region` through `PUT /profiles/me`, `volunteerPk` and `volunteerSk` are populated according to `docs/data-model.md`. `availability` may be `AVAILABLE` or `UNAVAILABLE` and only for volunteers, and only when `currentAssignmentId` is empty. Other profile fields in the body do not change stored values.
 
 **200** returns the profile. **409 `ILLEGAL_TRANSITION`** when a locked volunteer tries to change availability.
 
@@ -123,6 +131,8 @@ Any authenticated role. Body:
 ### `POST /requests`
 
 **Role:** `REQUESTER`.
+
+**Profile prerequisite:** The caller's profile must have a valid `region` set via `PUT /profiles/me`; otherwise returns **400 `VALIDATION_ERROR`** with message `"Set your region in your profile before performing this action."`.
 
 **Headers:** `Idempotency-Key` UUID, stored as `requestId`.
 
@@ -182,6 +192,8 @@ No body. Appends the current `proposedInventoryId` to `rejectedInventoryIds` (ma
 ### `POST /inventory`
 
 **Role:** `ORGANISATION`, and the new row's `organisationId` is the caller's.
+
+**Profile prerequisite:** The caller's profile must have a valid `region` set via `PUT /profiles/me`; otherwise returns **400 `VALIDATION_ERROR`** with message `"Set your region in your profile before performing this action."`.
 
 ```json
 { "region": "BHOPAL", "itemType": "BLANKETS", "availableQty": 100 }
@@ -293,6 +305,8 @@ The assigned volunteer, or an organisation member of the delivery's `organisatio
 ### `POST /deliveries/{deliveryId}/accept`
 
 **Role:** the assigned volunteer.
+
+**Profile prerequisite:** The caller's profile must have a valid `region` set via `PUT /profiles/me`; otherwise returns **400 `VALIDATION_ERROR`** with message `"Set your region in your profile before performing this action."`.
 
 No body. Succeeds only from `PENDING_ACCEPTANCE` while `expiresAt > now`.
 

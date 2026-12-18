@@ -155,17 +155,18 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 - [ ] Configure groups `Requester`, `Organisation`, and `Volunteer` only.
 - [ ] Configure the HTTP API JWT authorizer for the ID token (`aud` = app client id, issuer in `ap-south-1`). Leave `GET /health` without an authorizer.
 - [ ] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
-- [ ] On first load, create the profile from the token. An organisation profile generates `organisationId` and sets `membershipRole = coordinator`.
+- [ ] On first load, create the profile from the token (`userId` from `sub`, `role` from the single valid group, `displayName` from trimmed Cognito `name` when 1–80 characters or otherwise trimmed email prefix before `@` when 1–80 characters—returning `400 VALIDATION_ERROR` without creating the profile or truncating if neither is valid—and `region` initially unset). An organisation profile generates `organisationId` and sets `membershipRole = coordinator`; requester and volunteer profiles omit organisation fields; volunteers start `availability = AVAILABLE` with `volunteerPk` and `volunteerSk` omitted until `PUT /profiles/me` saves a valid `region` (never writing `None`, `null`, or placeholder index keys).
+- [ ] Enforce server-side that the caller's profile has a valid `region` set via `PUT /profiles/me` before `POST /requests`, `POST /inventory`, or `POST /deliveries/{deliveryId}/accept` is allowed, returning `400 VALIDATION_ERROR` (`"Set your region in your profile before performing this action."`) when unset.
 - [ ] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
 - [ ] Ignore `role`, `organisationId`, and `membershipRole` in the body.
 
 **Files:** `infrastructure/template.yaml`, `backend/src/handlers/profiles.py`, `backend/src/common/auth.py`, `backend/src/repositories/profiles_repo.py`, `backend/tests/test_authz.py`.
 
-**Tests:** missing token is 401; wrong group for the route is 403; body cannot change `membershipRole`; organisation bootstrap sets `coordinator`; volunteer and requester profiles have no `organisationId`.
+**Tests:** missing token is 401; wrong group for the route is 403; body cannot change `membershipRole`; bootstrap resolves `displayName` from valid `name` or email-prefix fallback (1–80 chars), rejects invalid candidates with `400 VALIDATION_ERROR` without creating a profile or truncating, and leaves `region` unset; volunteer `volunteerPk`/`volunteerSk` stay omitted while `region` is unset and populate per `data-model.md` when `PUT /profiles/me` sets `region`; organisation bootstrap sets `coordinator`; volunteer and requester profiles have no `organisationId`; missing profile `region` rejects `POST /requests`, `POST /inventory`, and `POST /deliveries/{deliveryId}/accept` with `400 VALIDATION_ERROR`.
 
 **Definition of done:** three test users, one per group, can obtain an ID token and read their own profile. A fourth call with a tampered role claim is denied.
 
-**Acceptance criteria:** Each test user can sign in and the API identifies their role and profile correctly.
+**Acceptance criteria:** Each test user can sign in, the API identifies their role and bootstraps their profile with `region` initially unset, and region-gated actions remain blocked server-side until `region` is set through `PUT /profiles/me`.
 
 ## 5. Phase 3 — Requests and inventory
 
