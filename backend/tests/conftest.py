@@ -56,6 +56,31 @@ def auth_header(user_id: str, group: str) -> dict[str, str]:
     return {"Authorization": f"Bearer dev:{user_id}:{group}"}
 
 
+def cognito_claims(
+    user_id: str,
+    group: str | list[str] | None,
+    *,
+    name: str | None = None,
+    email: str | None = None,
+    token_use: str = "id",
+    exp: int | None = None,
+) -> dict[str, object]:
+    """Build deterministic Cognito JWT claims matching API Gateway HTTP API authorizer format."""
+    claims: dict[str, object] = {
+        "sub": user_id,
+        "token_use": token_use,
+    }
+    if group is not None:
+        claims["cognito:groups"] = [group] if isinstance(group, str) else group
+    if name is not None:
+        claims["name"] = name
+    if email is not None:
+        claims["email"] = email
+    if exp is not None:
+        claims["exp"] = exp
+    return claims
+
+
 def new_uuid() -> str:
     return str(uuid4())
 
@@ -74,10 +99,11 @@ def bootstrap_profile(client: TestClient) -> Callable[[str, str, str | None, str
         headers = auth_header(user_id, group)
         res = client.get("/profiles/me", headers=headers)
         assert res.status_code == 200
+        resolved_name = display_name if display_name is not None else f"{group} {user_id}"
         if display_name is not None or region is not None or availability is not None:
             payload = {}
             if display_name is not None:
-                payload["displayName"] = display_name
+                payload["displayName"] = resolved_name
             if region is not None:
                 payload["region"] = region
             if availability is not None:

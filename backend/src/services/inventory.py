@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from src.common.auth import require_role
+from src.common.auth import require_profile_region, require_role
 from src.common.errors import NotFoundError
 from src.common.logging import log_event
 from src.common.responses import paginate_items
@@ -39,6 +39,7 @@ class InventoryService:
     ) -> InventoryItem:
         """Create a new inventory row scoped to the caller's organisation."""
         require_role(caller, "ORGANISATION")
+        require_profile_region(caller)
         valid_region = validate_region(region)
         valid_item_type = validate_item_type(item_type)
         valid_qty = validate_initial_available_qty(available_qty)

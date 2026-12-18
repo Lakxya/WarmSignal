@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from src.common.auth import require_coordinator, require_role
+from src.common.auth import require_coordinator, require_profile_region, require_role
 from src.common.errors import (
     AssignmentExpiredError,
     AttemptLimitError,
@@ -291,6 +291,7 @@ class AssignmentService:
     def accept_delivery(self, caller: Profile, delivery_id: str) -> DeliveryAttempt:
         """Accept a PENDING_ACCEPTANCE delivery offer before `expiresAt`."""
         require_role(caller, "VOLUNTEER")
+        require_profile_region(caller)
         with self._tx.atomic():
             delivery = self._deliveries_repo.get_by_id(delivery_id)
             if delivery is None or delivery.volunteer_id != caller.user_id:

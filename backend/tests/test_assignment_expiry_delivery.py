@@ -21,6 +21,8 @@ def test_accept_deadline_decline_reassignment_and_three_attempt_limit(
     v3_headers = auth_header("vol-3", "Volunteer")
     v4_headers = auth_header("vol-4", "Volunteer")
 
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-1", "Volunteer", "Vol One", "BHOPAL")
     bootstrap_profile("vol-2", "Volunteer", "Vol Two", "BHOPAL")
     bootstrap_profile("vol-3", "Volunteer", "Vol Three", "BHOPAL")
@@ -119,6 +121,8 @@ def test_manual_coordinator_assignment_and_delivery_completion(
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
     vol_headers = auth_header("vol-late", "Volunteer")
+    bootstrap_profile("org-1", "Organisation", "Org One", "DELHI")
+    bootstrap_profile("req-1", "Requester", "Req One", "DELHI")
 
     client.post(
         "/inventory",
@@ -205,6 +209,8 @@ def test_expiry_recovery_resumes_assigning_without_active_delivery(
 ) -> None:
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
 
     client.post(
         "/inventory",
@@ -246,6 +252,8 @@ def test_notification_failure_does_not_revert_committed_delivery(
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
     vol_headers = auth_header("vol-1", "Volunteer")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-1", "Volunteer", "Rohan", "BHOPAL")
 
     inv = client.post(

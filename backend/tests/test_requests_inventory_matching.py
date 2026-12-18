@@ -7,9 +7,14 @@ from fastapi.testclient import TestClient
 from tests.conftest import auth_header, new_uuid
 
 
-def test_inventory_create_list_get_patch_and_cross_org_isolation(client: TestClient) -> None:
+def test_inventory_create_list_get_patch_and_cross_org_isolation(
+    client: TestClient,
+    bootstrap_profile,
+) -> None:
     org1_headers = auth_header("org-1", "Organisation")
     org2_headers = auth_header("org-2", "Organisation")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("org-2", "Organisation", "Org Two", "BHOPAL")
 
     create_res = client.post(
         "/inventory",
@@ -57,8 +62,12 @@ def test_inventory_create_list_get_patch_and_cross_org_isolation(client: TestCli
     assert client.patch(f"/inventory/{inv_id}", headers=org1_headers, json={"availableQtyDelta": True}).status_code == 400
 
 
-def test_request_validation_and_idempotency(client: TestClient) -> None:
+def test_request_validation_and_idempotency(
+    client: TestClient,
+    bootstrap_profile,
+) -> None:
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
 
     # Missing Idempotency-Key -> 400
     no_key = client.post(
@@ -117,10 +126,14 @@ def test_request_validation_and_idempotency(client: TestClient) -> None:
 def test_matching_tiebreak_does_not_reserve_and_reject_rematch_flow(
     client: TestClient,
     container,
+    bootstrap_profile,
 ) -> None:
     org1 = auth_header("org-1", "Organisation")
     org2 = auth_header("org-2", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("org-2", "Organisation", "Org Two", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
 
     # Create two inventories in BHOPAL with equal quantity to verify inventoryId tie-break
     inv_a = client.post(
@@ -201,9 +214,15 @@ def test_matching_tiebreak_does_not_reserve_and_reject_rematch_flow(
     assert rematch.json()["proposedInventoryId"] == inv_c["inventoryId"]
 
 
-def test_request_pagination_visibility_and_cancellation(client: TestClient, clock) -> None:
+def test_request_pagination_visibility_and_cancellation(
+    client: TestClient,
+    clock,
+    bootstrap_profile,
+) -> None:
     req1 = auth_header("req-1", "Requester")
     req2 = auth_header("req-2", "Requester")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
+    bootstrap_profile("req-2", "Requester", "Req Two", "BHOPAL")
 
     created_ids = []
     for _ in range(3):

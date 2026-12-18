@@ -9,11 +9,30 @@ from src.common.auth import AuthIdentity, verify_profile_matches_identity
 from src.common.errors import IllegalTransitionError, ValidationError
 from src.common.logging import log_event
 from src.common.time import utc_now_str
-from src.common.validation import validate_display_name, validate_region
+from src.common.validation import MAX_DISPLAY_NAME_LEN, validate_display_name, validate_region
 from src.models import Profile
 from src.repositories.profiles_repo import ProfilesRepository
 from src.repositories.transactions import TransactionManager
 from src.services.transitions import validate_volunteer_availability_transition
+
+
+def _resolve_bootstrap_display_name(identity: AuthIdentity) -> str:
+    """Resolve bootstrap displayName from Cognito name or email prefix (1-80 chars)."""
+    if isinstance(identity.name, str):
+        trimmed_name = identity.name.strip()
+        if 1 <= len(trimmed_name) <= MAX_DISPLAY_NAME_LEN:
+            return trimmed_name
+
+    if isinstance(identity.email, str):
+        trimmed_email = identity.email.strip()
+        if "@" in trimmed_email:
+            email_prefix = trimmed_email.split("@", 1)[0].strip()
+            if 1 <= len(email_prefix) <= MAX_DISPLAY_NAME_LEN:
+                return email_prefix
+
+    raise ValidationError(
+        "A valid name or email prefix (1-80 characters) is required to bootstrap a profile."
+    )
 
 
 class ProfileService:
@@ -30,15 +49,8 @@ class ProfileService:
             if existing is not None:
                 return verify_profile_matches_identity(existing, identity)
 
+            display_name = _resolve_bootstrap_display_name(identity)
             now = utc_now_str()
-            default_name = f"{identity.role.title()} {identity.user_id}"[:80]
-            display_name = default_name
-            if identity.display_name_hint:
-                display_name = validate_display_name(identity.display_name_hint)
-
-            region: str | None = None
-            if identity.region_hint:
-                region = validate_region(identity.region_hint)
 
             organisation_id = f"ORG_{uuid4().hex[:8].upper()}" if identity.role == "ORGANISATION" else None
             membership_role = "coordinator" if identity.role == "ORGANISATION" else None
@@ -48,7 +60,7 @@ class ProfileService:
                 user_id=identity.user_id,
                 role=identity.role,
                 display_name=display_name,
-                region=region,
+                region=None,
                 membership_role=membership_role,
                 organisation_id=organisation_id,
                 availability=availability,

@@ -36,6 +36,8 @@ def test_volunteer_cannot_receive_conflicting_active_assignments(
 ) -> None:
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-only", "Volunteer", "Only Volunteer", "BHOPAL")
 
     client.post(
@@ -87,6 +89,8 @@ def test_direct_accepted_to_delivered_and_completed_delivery_immutable(
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
     vol_headers = auth_header("vol-1", "Volunteer")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-1", "Volunteer", "Rohan", "BHOPAL")
 
     client.post(

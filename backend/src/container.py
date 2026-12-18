@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.common.auth import parse_dev_bearer_token
+from src.common.auth import authenticate_request, resolve_auth_mode
 from src.models import Profile
 from src.repositories.deliveries_repo import InMemoryDeliveriesRepository
 from src.repositories.inventory_repo import InMemoryInventoryRepository
@@ -33,7 +33,8 @@ _bearer_scheme = HTTPBearer(
 class AppContainer:
     """Wires repositories, transactions, and domain services for a backend instance."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, auth_mode: str | None = None) -> None:
+        self.auth_mode = resolve_auth_mode(auth_mode)
         self.store = InMemoryDataStore()
         self.tx = InMemoryTransactionManager(self.store)
 
@@ -89,10 +90,15 @@ def get_container(request: Request) -> AppContainer:
 
 
 def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     _credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     container: AppContainer = Depends(get_container),
 ) -> Profile:
-    """Authenticate the local dev Bearer token and load/bootstrap the user profile."""
-    identity = parse_dev_bearer_token(authorization)
+    """Authenticate caller strictly according to `container.auth_mode` ('local' or 'aws')."""
+    identity = authenticate_request(
+        container.auth_mode,
+        authorization=authorization,
+        aws_event=request.scope.get("aws.event"),
+    )
     return container.profiles.get_or_create_profile(identity)

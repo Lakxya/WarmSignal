@@ -17,6 +17,8 @@ def test_allocation_reserves_atomically_and_replays_idempotently(
 ) -> None:
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-1", "Volunteer", "Rohan", "BHOPAL")
 
     inv = client.post(
@@ -74,9 +76,14 @@ def test_allocation_reserves_atomically_and_replays_idempotently(
     assert diff_key.json()["error"] == "CONFLICT"
 
 
-def test_allocation_insufficient_stock_and_proposal_mismatch(client: TestClient) -> None:
+def test_allocation_insufficient_stock_and_proposal_mismatch(
+    client: TestClient,
+    bootstrap_profile,
+) -> None:
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
 
     inv = client.post(
         "/inventory",
@@ -111,9 +118,14 @@ def test_allocation_insufficient_stock_and_proposal_mismatch(client: TestClient)
     assert req_check["status"] == "OPEN"
 
 
-def test_concurrent_allocations_against_limited_stock(client: TestClient) -> None:
+def test_concurrent_allocations_against_limited_stock(
+    client: TestClient,
+    bootstrap_profile,
+) -> None:
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
 
     inv = client.post(
         "/inventory",
@@ -154,6 +166,8 @@ def test_allocation_release_before_and_after_acceptance(
     org_headers = auth_header("org-1", "Organisation")
     req_headers = auth_header("req-1", "Requester")
     vol_headers = auth_header("vol-1", "Volunteer")
+    bootstrap_profile("org-1", "Organisation", "Org One", "BHOPAL")
+    bootstrap_profile("req-1", "Requester", "Req One", "BHOPAL")
     bootstrap_profile("vol-1", "Volunteer", "Rohan", "BHOPAL")
 
     inv = client.post(

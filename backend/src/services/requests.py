@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.common.auth import require_coordinator, require_role
+from src.common.auth import require_coordinator, require_profile_region, require_role
 from src.common.errors import ConflictError, IllegalTransitionError, NotFoundError
 from src.common.logging import log_event
 from src.common.responses import paginate_items
@@ -55,6 +55,7 @@ class RequestService:
         Returns `(request, created)` where `created=False` indicates an idempotent replay.
         """
         require_role(caller, "REQUESTER")
+        require_profile_region(caller)
         request_id = validate_uuid(idempotency_key, "Idempotency-Key")
         valid_region = validate_region(region)
         valid_item_type = validate_item_type(item_type)
