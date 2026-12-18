@@ -124,15 +124,15 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 **Dependencies:** Phase 0 merged to `main`.
 
 **Tasks:**
-- [ ] Create the Python virtual environment and `backend/requirements.txt` plus `backend/requirements-dev.txt`.
-- [ ] Create the modules in section 1.1. `health.py` returns `{ "status": "ok" }`. Other handlers return `501` until their phase.
-- [ ] Add Pytest and `backend/tests/test_health.py`.
-- [ ] Create the Vite React application with Tailwind and routing.
-- [ ] Build shared navigation and a role-aware dashboard shell using fixture roles.
-- [ ] Replace the empty `infrastructure/template.yaml` with a SAM app that defines the HTTP API, the health function, and the four on-demand tables with the indexes in `data-model.md`. `sam validate` must pass.
-- [ ] Add `infrastructure/samconfig.toml` with stack name `warmsignal-dev` and region `ap-south-1`. No credentials in that file.
-- [ ] Extend `.gitignore` for `node_modules/`, `dist/`, `.aws-sam/`, and frontend env files. `.env` and Python caches are already ignored.
-- [ ] Add the concrete local commands to `README.md` once they are true.
+- [x] Create the Python virtual environment and `backend/requirements.txt` plus `backend/requirements-dev.txt`.
+- [x] Create the modules in section 1.1. The health endpoint returns `{ "status": "ok" }`. Other handler modules provide the route structure for their respective implementation phases.
+- [x] Add Pytest and `backend/tests/test_health.py`.
+- [x] Create the Vite React application with Tailwind and routing.
+- [x] Build shared navigation and a role-aware dashboard shell using fixture roles.
+- [x] Replace the empty `infrastructure/template.yaml` with a SAM app that defines the HTTP API, the health function, and the four on-demand tables with the indexes in `data-model.md`. `sam validate` must pass.
+- [x] Add `infrastructure/samconfig.toml` with stack name `warmsignal-dev` and region `ap-south-1`. No credentials in that file.
+- [x] Extend `.gitignore` for `node_modules/`, `dist/`, `.aws-sam/`, and frontend env files. `.env` and Python caches are already ignored.
+- [x] Add the concrete local commands to `README.md` once they are true.
 
 **Files:** the tree in section 1.1, `frontend/**`, `infrastructure/template.yaml`, `infrastructure/samconfig.toml`, `.gitignore`, `README.md`.
 

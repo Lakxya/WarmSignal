@@ -2,7 +2,7 @@
 
 A winter emergency resource coordination platform connecting people in need with available resources, volunteers and organisations, powered by AWS.
 
-This repository holds the implementation blueprint for the AWS Winter Hacks 2026 MVP. The documents on the `lakshya` branch are the source of truth for Lakshya and Dinesh. Application code has not been started. Do not deploy AWS resources from this README.
+This repository contains the AWS Winter Hacks 2026 MVP implementation and blueprint. The documents under `docs/` are the source of truth for Lakshya and Dinesh. No AWS resources have been deployed; do not deploy AWS resources from this README.
 
 ## What the MVP does
 
@@ -42,7 +42,10 @@ The AWS account belongs to the account owner (Lakshya's brother), used with expl
 | `docs/security.md` | Auth, IAM, threats, and the security test checklist |
 | `docs/decisions.md` | Approved decisions and the unresolved list |
 | `docs/implementation-plan.md` | Phases, file ownership, tests, and the acceptance checklist |
-| `infrastructure/template.yaml` | Empty until Phase 1. Leave it untouched while documenting. |
+| `backend/` | Local FastAPI backend, services, in-memory repositories, and pytest suite |
+| `frontend/` | React + Vite + Tailwind frontend MVP, API client layer, and Vitest suite |
+| `infrastructure/template.yaml` | Phase 1 SAM template (HTTP API, Python 3.12 health Lambda, 4 DynamoDB tables and 11 GSIs) |
+| `infrastructure/samconfig.toml` | SAM CLI defaults (`warmsignal-dev`, `ap-south-1`, no credentials) |
 | `LICENSE` | Empty until the team chooses a licence. Do not name one. |
 
 Read `docs/decisions.md` before changing a workflow. The unresolved list at the end of that file is intentional.
@@ -66,7 +69,79 @@ Operational email uses one SNS topic, `WarmSignal-dev-ops`. SNS does not mail an
 
 ## Local development
 
-Phase 1 has not been implemented, so this file does not list install or run commands. Add those commands only after the skeleton exists and the commands have been run. Until then, start with the phase tasks in `docs/implementation-plan.md`.
+Phase 1 (project skeleton, local backend/frontend apps, and the SAM infrastructure baseline) has been implemented and verified locally. No AWS resources have been deployed.
+
+### Backend (FastAPI local server)
+
+From the repository root:
+
+```bash
+cd backend
+python -m venv .venv
+```
+
+Activate the virtual environment:
+
+- PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+- Git Bash:
+
+```bash
+source .venv/Scripts/activate
+```
+
+Install development dependencies and start the API server:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m uvicorn src.main:app --reload
+```
+
+Run backend tests from the `backend` directory:
+
+```bash
+python -m pytest
+```
+
+### Frontend (React + Vite + Tailwind)
+
+From the repository root:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Run frontend tests and production build from the `frontend` directory:
+
+```bash
+npm test
+npm run build
+```
+
+### Infrastructure (AWS SAM)
+
+From the repository root (validation and local build only; do not deploy):
+
+```bash
+sam validate --lint --template-file infrastructure/template.yaml --config-file samconfig.toml
+sam build --template-file infrastructure/template.yaml --config-file samconfig.toml
+```
+
+### Verified Phase 1 checks
+
+- Backend test suite (`python -m pytest`): 23 tests passed.
+- Frontend test suite (`npm test`): 26 tests passed.
+- Frontend production build (`npm run build`): succeeded.
+- Local FastAPI server started and `GET /health` returned `{"status":"ok"}`.
+- Frontend loaded at `http://localhost:5173`.
+- SAM template lint validation and local build succeeded.
+- AWS deployment status: none performed.
 
 ## Licence
 

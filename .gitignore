@@ -232,3 +232,6 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+
+# AWS SAM
+.aws-sam/

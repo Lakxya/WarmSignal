@@ -1,0 +1,303 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  WarmSignal Phase 1 AWS SAM infrastructure skeleton (ap-south-1, dev).
+  Defines the HTTP API, Python 3.12 health Lambda, and the four on-demand
+  DynamoDB tables with their eleven GSIs per docs/data-model.md.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+    Description: Deployment environment identifier (MVP uses dev only).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # HTTP API (Phase 1 unauthenticated /health baseline; JWT authorizer in Phase 2)
+  # ---------------------------------------------------------------------------
+  WarmSignalHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      Description: WarmSignal HTTP API (Phase 1 skeleton)
+
+  # ---------------------------------------------------------------------------
+  # Health Lambda + Dedicated Least-Privilege Role + 7-Day Log Group
+  # ---------------------------------------------------------------------------
+  HealthFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/WarmSignal-${EnvironmentName}-health
+      RetentionInDays: 7
+
+  HealthFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: HealthCloudWatchLogsOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/WarmSignal-${EnvironmentName}-health:*
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: HealthFunctionLogGroup
+    Properties:
+      FunctionName: !Sub WarmSignal-${EnvironmentName}-health
+      Description: 'Unauthenticated liveness check returning { "status": "ok" }'
+      Handler: index.lambda_handler
+      Role: !GetAtt HealthFunctionRole.Arn
+      InlineCode: |
+        import json
+
+        def lambda_handler(event, context):
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": json.dumps({"status": "ok"}),
+            }
+      Events:
+        HealthGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmSignalHttpApi
+            Path: /health
+            Method: GET
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Tables (4 tables, 11 GSIs, On-Demand Billing, SSE enabled)
+  # ---------------------------------------------------------------------------
+  ProfilesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub WarmSignal-${EnvironmentName}-Profiles
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: volunteerPk
+          AttributeType: S
+        - AttributeName: volunteerSk
+          AttributeType: S
+        - AttributeName: organisationPk
+          AttributeType: S
+        - AttributeName: organisationSk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ProfilesVolunteerIndex
+          KeySchema:
+            - AttributeName: volunteerPk
+              KeyType: HASH
+            - AttributeName: volunteerSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ProfilesOrganisationIndex
+          KeySchema:
+            - AttributeName: organisationPk
+              KeyType: HASH
+            - AttributeName: organisationSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub WarmSignal-${EnvironmentName}-Requests
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: requestId
+          AttributeType: S
+        - AttributeName: requesterPk
+          AttributeType: S
+        - AttributeName: requesterSk
+          AttributeType: S
+        - AttributeName: proposalPk
+          AttributeType: S
+        - AttributeName: proposalSk
+          AttributeType: S
+        - AttributeName: allocatedOrgPk
+          AttributeType: S
+        - AttributeName: allocatedOrgSk
+          AttributeType: S
+        - AttributeName: dispatchPk
+          AttributeType: S
+        - AttributeName: dispatchSk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: requestId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: RequestsByRequester
+          KeySchema:
+            - AttributeName: requesterPk
+              KeyType: HASH
+            - AttributeName: requesterSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: RequestsByProposalOrg
+          KeySchema:
+            - AttributeName: proposalPk
+              KeyType: HASH
+            - AttributeName: proposalSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: RequestsByAllocatedOrg
+          KeySchema:
+            - AttributeName: allocatedOrgPk
+              KeyType: HASH
+            - AttributeName: allocatedOrgSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: RequestsByDispatch
+          KeySchema:
+            - AttributeName: dispatchPk
+              KeyType: HASH
+            - AttributeName: dispatchSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub WarmSignal-${EnvironmentName}-Inventory
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: inventoryId
+          AttributeType: S
+        - AttributeName: regionItemPk
+          AttributeType: S
+        - AttributeName: regionItemSk
+          AttributeType: S
+        - AttributeName: orgInventoryPk
+          AttributeType: S
+        - AttributeName: orgInventorySk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: inventoryId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: InventoryByRegionItem
+          KeySchema:
+            - AttributeName: regionItemPk
+              KeyType: HASH
+            - AttributeName: regionItemSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: InventoryByOrganisation
+          KeySchema:
+            - AttributeName: orgInventoryPk
+              KeyType: HASH
+            - AttributeName: orgInventorySk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  DeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub WarmSignal-${EnvironmentName}-Deliveries
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: deliveryId
+          AttributeType: S
+        - AttributeName: expiryPk
+          AttributeType: S
+        - AttributeName: expirySk
+          AttributeType: S
+        - AttributeName: volunteerPk
+          AttributeType: S
+        - AttributeName: volunteerSk
+          AttributeType: S
+        - AttributeName: requestPk
+          AttributeType: S
+        - AttributeName: requestSk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: deliveryId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: DeliveriesByExpiry
+          KeySchema:
+            - AttributeName: expiryPk
+              KeyType: HASH
+            - AttributeName: expirySk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: DeliveriesByVolunteer
+          KeySchema:
+            - AttributeName: volunteerPk
+              KeyType: HASH
+            - AttributeName: volunteerSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: DeliveriesByRequest
+          KeySchema:
+            - AttributeName: requestPk
+              KeyType: HASH
+            - AttributeName: requestSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+Outputs:
+  HttpApiUrl:
+    Description: Base invoke URL for the WarmSignal HTTP API
+    Value: !Sub https://${WarmSignalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  HealthFunctionArn:
+    Description: ARN of the WarmSignal health Lambda function
+    Value: !GetAtt HealthFunction.Arn
+  ProfilesTableName:
+    Description: Physical DynamoDB table name for Profiles
+    Value: !Ref ProfilesTable
+  RequestsTableName:
+    Description: Physical DynamoDB table name for Requests
+    Value: !Ref RequestsTable
+  InventoryTableName:
+    Description: Physical DynamoDB table name for Inventory
+    Value: !Ref InventoryTable
+  DeliveriesTableName:
+    Description: Physical DynamoDB table name for Deliveries
+    Value: !Ref DeliveriesTable
