@@ -151,14 +151,17 @@ The Lambda runtime supplies `boto3`. Declared dependencies stay small: `pytest` 
 **Dependencies:** Phase 1 template. Hosted UI can be tested before the React auth code in Phase 7.
 
 **Tasks:**
-- [ ] Create the user pool and a public app client with no secret. Enable email verification. Set the Hosted UI callback to `http://localhost:5173/auth/callback` for dev.
-- [ ] Configure groups `Requester`, `Organisation`, and `Volunteer` only.
-- [ ] Configure the HTTP API JWT authorizer for the ID token (`aud` = app client id, issuer in `ap-south-1`). Leave `GET /health` without an authorizer.
-- [ ] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
-- [ ] On first load, create the profile from the token (`userId` from `sub`, `role` from the single valid group, `displayName` from trimmed Cognito `name` when 1–80 characters or otherwise trimmed email prefix before `@` when 1–80 characters—returning `400 VALIDATION_ERROR` without creating the profile or truncating if neither is valid—and `region` initially unset). An organisation profile generates `organisationId` and sets `membershipRole = coordinator`; requester and volunteer profiles omit organisation fields; volunteers start `availability = AVAILABLE` with `volunteerPk` and `volunteerSk` omitted until `PUT /profiles/me` saves a valid `region` (never writing `None`, `null`, or placeholder index keys).
-- [ ] Enforce server-side that the caller's profile has a valid `region` set via `PUT /profiles/me` before `POST /requests`, `POST /inventory`, or `POST /deliveries/{deliveryId}/accept` is allowed, returning `400 VALIDATION_ERROR` (`"Set your region in your profile before performing this action."`) when unset.
-- [ ] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
-- [ ] Ignore `role`, `organisationId`, and `membershipRole` in the body.
+- [x] Create the user pool and a public app client with no secret. Enable email verification. Set the Hosted UI callback to `http://localhost:5173/auth/callback` for dev.
+- [x] Configure groups `Requester`, `Organisation`, and `Volunteer` only.
+- [x] Configure the HTTP API JWT authorizer for the ID token (`aud` = app client id, issuer in `ap-south-1`). Leave `GET /health` without an authorizer.
+- [x] Implement `GET /profiles/me` and `PUT /profiles/me` as in `api.md`.
+- [x] On first load, create the profile from the token (`userId` from `sub`, `role` from the single valid group, `displayName` from trimmed Cognito `name` when 1–80 characters or otherwise trimmed email prefix before `@` when 1–80 characters—returning `400 VALIDATION_ERROR` without creating the profile or truncating if neither is valid—and `region` initially unset). An organisation profile generates `organisationId` and sets `membershipRole = coordinator`; requester and volunteer profiles omit organisation fields; volunteers start `availability = AVAILABLE` with `volunteerPk` and `volunteerSk` omitted until `PUT /profiles/me` saves a valid `region` (never writing `None`, `null`, or placeholder index keys).
+- [x] Enforce server-side that the caller's profile has a valid `region` set via `PUT /profiles/me` before `POST /requests`, `POST /inventory`, or `POST /deliveries/{deliveryId}/accept` is allowed, returning `400 VALIDATION_ERROR` (`"Set your region in your profile before performing this action."`) when unset.
+- [x] Reject tokens whose group does not match `profile.role`, and reject tokens with more than one of the three groups.
+- [x] Ignore `role`, `organisationId`, and `membershipRole` in the body.
+- [ ] Add Lambda adapter and authenticated profile Lambda/SAM integration (`infrastructure/template.yaml`).
+- [ ] Wire `DynamoDBProfilesRepository` into runtime container/handlers for the profile API.
+- [ ] Verify real Cognito sign-in and deployed API integration testing (three group test users plus tampered role denial).
 
 **Files:** `infrastructure/template.yaml`, `backend/src/handlers/profiles.py`, `backend/src/common/auth.py`, `backend/src/repositories/profiles_repo.py`, `backend/tests/test_authz.py`.
 
