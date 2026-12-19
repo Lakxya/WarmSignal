@@ -6,6 +6,7 @@ import copy
 import os
 from typing import Any, Mapping, Protocol
 
+from src.common.errors import ConflictError
 from src.models import Profile
 from src.repositories.transactions import InMemoryDataStore
 
@@ -29,6 +30,7 @@ def profile_to_dynamodb_item(profile: Profile) -> dict[str, Any]:
         "displayName": profile.display_name,
         "createdAt": profile.created_at,
         "updatedAt": profile.updated_at,
+        "version": int(profile.version),
     }
 
     if profile.region:
@@ -57,6 +59,8 @@ def profile_to_dynamodb_item(profile: Profile) -> dict[str, Any]:
 
 def profile_from_dynamodb_item(item: Mapping[str, Any]) -> Profile:
     """Deserialize a DynamoDB item into a domain Profile."""
+    raw_version = item.get("version")
+    version = int(raw_version) if raw_version is not None else 0
     return Profile(
         user_id=str(item["userId"]),
         role=str(item["role"]),
@@ -70,6 +74,7 @@ def profile_from_dynamodb_item(item: Mapping[str, Any]) -> Profile:
         ),
         created_at=str(item.get("createdAt", "")),
         updated_at=str(item.get("updatedAt", "")),
+        version=version,
     )
 
 
@@ -99,14 +104,24 @@ class InMemoryProfilesRepository:
             existing = self._store.profiles.get(profile.user_id)
             if existing is not None:
                 return copy.deepcopy(existing), False
+            initial_version = int(profile.version) if int(profile.version) >= 1 else 1
             stored = copy.deepcopy(profile)
+            stored.version = initial_version
             self._store.profiles[stored.user_id] = stored
+            profile.version = initial_version
             return copy.deepcopy(stored), True
 
     def save(self, profile: Profile) -> Profile:
         with self._store.lock:
+            existing = self._store.profiles.get(profile.user_id)
+            expected_version = int(profile.version)
+            if existing is None or int(existing.version) != expected_version:
+                raise ConflictError("Profile was modified concurrently; please retry with the latest state.")
+            next_version = expected_version + 1
             stored = copy.deepcopy(profile)
+            stored.version = next_version
             self._store.profiles[stored.user_id] = stored
+            profile.version = next_version
             return copy.deepcopy(stored)
 
     def find_available_volunteers(self, region: str, exclude_ids: set[str] | None = None) -> list[Profile]:
@@ -165,13 +180,17 @@ class DynamoDBProfilesRepository:
         return profile_from_dynamodb_item(item) if item is not None else None
 
     def create_if_absent(self, profile: Profile) -> tuple[Profile, bool]:
-        item = profile_to_dynamodb_item(profile)
+        initial_version = int(profile.version) if int(profile.version) >= 1 else 1
+        to_create = copy.deepcopy(profile)
+        to_create.version = initial_version
+        item = profile_to_dynamodb_item(to_create)
         try:
             self._table.put_item(
                 Item=item,
                 ConditionExpression="attribute_not_exists(userId)",
             )
-            return copy.deepcopy(profile), True
+            profile.version = initial_version
+            return copy.deepcopy(to_create), True
         except Exception as exc:
             if not _is_conditional_check_failed(exc):
                 raise
@@ -181,9 +200,42 @@ class DynamoDBProfilesRepository:
             return existing, False
 
     def save(self, profile: Profile) -> Profile:
-        item = profile_to_dynamodb_item(profile)
-        self._table.put_item(Item=item)
-        return copy.deepcopy(profile)
+        expected_version = int(profile.version)
+        if expected_version < 0:
+            raise ConflictError("Invalid profile version for conditional save.")
+        next_version = expected_version + 1
+
+        next_profile = copy.deepcopy(profile)
+        next_profile.version = next_version
+        item = profile_to_dynamodb_item(next_profile)
+
+        if expected_version == 0:
+            condition_expression = "attribute_exists(userId) AND attribute_not_exists(#version)"
+            put_kwargs: dict[str, Any] = {
+                "Item": item,
+                "ConditionExpression": condition_expression,
+                "ExpressionAttributeNames": {"#version": "version"},
+            }
+        else:
+            condition_expression = "attribute_exists(userId) AND #version = :expected_version"
+            put_kwargs = {
+                "Item": item,
+                "ConditionExpression": condition_expression,
+                "ExpressionAttributeNames": {"#version": "version"},
+                "ExpressionAttributeValues": {":expected_version": expected_version},
+            }
+
+        try:
+            self._table.put_item(**put_kwargs)
+        except Exception as exc:
+            if _is_conditional_check_failed(exc):
+                raise ConflictError(
+                    "Profile was modified concurrently; please retry with the latest state."
+                ) from exc
+            raise
+
+        profile.version = next_version
+        return next_profile
 
     def _query_all(self, **query_kwargs: Any) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

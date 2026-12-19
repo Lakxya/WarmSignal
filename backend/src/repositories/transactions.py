@@ -17,6 +17,17 @@ class TransactionManager(Protocol):
     def atomic(self) -> Iterator[None]: ...
 
 
+class NoOpTransactionManager:
+    """No-op transaction context for single-table profile operations.
+
+    Does not provide distributed transactions, multi-item atomicity, or rollback.
+    """
+
+    @contextmanager
+    def atomic(self) -> Iterator[None]:
+        yield
+
+
 class InMemoryDataStore:
     """Central in-memory storage backing all repositories with transactional rollback."""
 

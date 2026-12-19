@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.common.auth import AuthIdentity, verify_profile_matches_identity
-from src.common.errors import IllegalTransitionError, ValidationError
+from src.common.errors import ConflictError, IllegalTransitionError, ValidationError
 from src.common.logging import log_event
 from src.common.time import utc_now_str
 from src.common.validation import MAX_DISPLAY_NAME_LEN, validate_display_name, validate_region
@@ -85,7 +85,7 @@ class ProfileService:
         with self._tx.atomic():
             profile = self._profiles_repo.get_by_user_id(caller.user_id)
             if profile is None:
-                profile = caller
+                raise ConflictError("Profile no longer exists.")
 
             if display_name is not None:
                 profile.display_name = validate_display_name(display_name)
@@ -102,7 +102,7 @@ class ProfileService:
                     if availability in {"OFFERED", "ASSIGNED"}:
                         raise IllegalTransitionError("Volunteers may only toggle between AVAILABLE and UNAVAILABLE.")
                     raise ValidationError("availability must be AVAILABLE or UNAVAILABLE.")
-                if profile.current_assignment_id is not None:
+                if profile.current_assignment_id is not None or profile.availability in {"OFFERED", "ASSIGNED"}:
                     raise IllegalTransitionError(
                         "Cannot change availability while an active offer or assignment lock exists."
                     )

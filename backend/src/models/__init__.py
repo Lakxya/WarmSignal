@@ -19,6 +19,7 @@ class Profile:
     current_assignment_id: str | None = None
     created_at: str = ""
     updated_at: str = ""
+    version: int = 1
 
 
 @dataclass

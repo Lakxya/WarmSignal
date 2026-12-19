@@ -37,10 +37,13 @@ Example:
   "region": "BHOPAL",
   "availability": "AVAILABLE",
   "currentAssignmentId": null,
+  "version": 1,
   "createdAt": "2026-12-17T10:00:00Z",
   "updatedAt": "2026-12-17T10:00:00Z"
 }
 ```
+
+`version` is an internal numeric optimistic-concurrency attribute initialized to `1` on bootstrap, conditioned and incremented on every profile write so stale updates fail with `409 CONFLICT`, and excluded from public API responses. Legacy records without a `version` attribute are treated as version `0` on read and migrated to version `1` on their first successful conditional save (`attribute_not_exists(#version)`).
 
 For a volunteer, `availability` can be:
 - `AVAILABLE`

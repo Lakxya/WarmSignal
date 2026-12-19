@@ -558,10 +558,29 @@ class _FakeDynamoProfilesTable:
         item = self.items.get(Key["userId"])
         return {"Item": dict(item)} if item is not None else {}
 
-    def put_item(self, *, Item: dict[str, object], ConditionExpression: str | None = None) -> dict[str, object]:
+    def put_item(
+        self,
+        *,
+        Item: dict[str, object],
+        ConditionExpression: str | None = None,
+        ExpressionAttributeNames: dict[str, str] | None = None,
+        ExpressionAttributeValues: dict[str, object] | None = None,
+    ) -> dict[str, object]:
         user_id = str(Item["userId"])
-        if ConditionExpression == "attribute_not_exists(userId)" and user_id in self.items:
+        existing = self.items.get(user_id)
+        if ConditionExpression == "attribute_not_exists(userId)" and existing is not None:
             raise _FakeConditionalFailed()
+        if ConditionExpression == "attribute_exists(userId) AND #version = :expected_version":
+            assert ExpressionAttributeNames is not None and ExpressionAttributeValues is not None
+            version_attr = ExpressionAttributeNames["#version"]
+            expected = ExpressionAttributeValues[":expected_version"]
+            if existing is None or existing.get(version_attr) != expected:
+                raise _FakeConditionalFailed()
+        if ConditionExpression == "attribute_exists(userId) AND attribute_not_exists(#version)":
+            assert ExpressionAttributeNames is not None
+            version_attr = ExpressionAttributeNames["#version"]
+            if existing is None or version_attr in existing:
+                raise _FakeConditionalFailed()
         self.items[user_id] = dict(Item)
         return {}
 

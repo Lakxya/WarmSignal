@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, Sequence
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -25,7 +26,11 @@ from src.handlers import (
 )
 
 
-def create_app(container: AppContainer | None = None) -> FastAPI:
+def create_app(
+    container: Any | None = None,
+    *,
+    routers: Sequence[APIRouter] | None = None,
+) -> FastAPI:
     """Build and configure the FastAPI application with all routers and error handlers."""
     app = FastAPI(
         title="WarmSignal Local API",
@@ -91,13 +96,21 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             content=error_response_body("INTERNAL_ERROR", "Internal server error."),
         )
 
-    app.include_router(health.router)
-    app.include_router(profiles.router)
-    app.include_router(requests.router)
-    app.include_router(inventory.router)
-    app.include_router(allocations.router)
-    app.include_router(assignments.router)
-    app.include_router(deliveries.router)
+    active_routers = (
+        routers
+        if routers is not None
+        else (
+            health.router,
+            profiles.router,
+            requests.router,
+            inventory.router,
+            allocations.router,
+            assignments.router,
+            deliveries.router,
+        )
+    )
+    for router in active_routers:
+        app.include_router(router)
 
     return app
 

@@ -5,13 +5,22 @@ from __future__ import annotations
 from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.common.auth import authenticate_request, resolve_auth_mode
+from src.common.auth import AUTH_MODE_AWS, authenticate_request, resolve_auth_mode
 from src.models import Profile
 from src.repositories.deliveries_repo import InMemoryDeliveriesRepository
 from src.repositories.inventory_repo import InMemoryInventoryRepository
-from src.repositories.profiles_repo import InMemoryProfilesRepository
+from src.repositories.profiles_repo import (
+    DynamoDBProfilesRepository,
+    InMemoryProfilesRepository,
+    ProfilesRepository,
+)
 from src.repositories.requests_repo import InMemoryRequestsRepository
-from src.repositories.transactions import InMemoryDataStore, InMemoryTransactionManager
+from src.repositories.transactions import (
+    InMemoryDataStore,
+    InMemoryTransactionManager,
+    NoOpTransactionManager,
+    TransactionManager,
+)
 from src.services.allocation import AllocationService
 from src.services.assignment import AssignmentService
 from src.services.expiry import ExpiryService
@@ -82,6 +91,25 @@ class AppContainer:
         """Reset all in-memory data and notification events."""
         self.store.clear()
         self.notifications.clear()
+
+
+class AwsProfilesContainer:
+    """AWS Lambda container for profile operations using DynamoDB and Cognito JWT claims."""
+
+    def __init__(
+        self,
+        *,
+        profiles_repo: ProfilesRepository | None = None,
+        tx: TransactionManager | None = None,
+    ) -> None:
+        self.auth_mode = resolve_auth_mode(AUTH_MODE_AWS)
+        self.tx: TransactionManager = tx or NoOpTransactionManager()
+        self.profiles_repo: ProfilesRepository = (
+            profiles_repo
+            if profiles_repo is not None
+            else DynamoDBProfilesRepository.from_table_name()
+        )
+        self.profiles = ProfileService(self.profiles_repo, self.tx)
 
 
 def get_container(request: Request) -> AppContainer:

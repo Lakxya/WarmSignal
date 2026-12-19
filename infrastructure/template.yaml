@@ -207,6 +207,74 @@ Resources:
               Authorizer: NONE
 
   # ---------------------------------------------------------------------------
+  # Profiles Lambda + Dedicated Least-Privilege Role + 7-Day Log Group
+  # ---------------------------------------------------------------------------
+  ProfilesFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/WarmSignal-${EnvironmentName}-profiles
+      RetentionInDays: 7
+
+  ProfilesFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ProfilesCloudWatchLogsOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/WarmSignal-${EnvironmentName}-profiles:*
+        - PolicyName: ProfilesTableReadWriteOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt ProfilesTable.Arn
+
+  ProfilesFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ProfilesFunctionLogGroup
+    Properties:
+      FunctionName: !Sub WarmSignal-${EnvironmentName}-profiles
+      Description: Authenticated profile bootstrap, read, and update Lambda (GET/PUT /profiles/me)
+      Runtime: python3.12
+      CodeUri: ../backend/
+      Handler: src.handlers.profiles_lambda.lambda_handler
+      Role: !GetAtt ProfilesFunctionRole.Arn
+      Environment:
+        Variables:
+          PROFILES_TABLE: !Ref ProfilesTable
+      Events:
+        GetMyProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmSignalHttpApi
+            Path: /profiles/me
+            Method: GET
+        UpdateMyProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmSignalHttpApi
+            Path: /profiles/me
+            Method: PUT
+
+  # ---------------------------------------------------------------------------
   # DynamoDB Tables (4 tables, 11 GSIs, On-Demand Billing, SSE enabled)
   # ---------------------------------------------------------------------------
   ProfilesTable:
@@ -420,6 +488,9 @@ Outputs:
   HealthFunctionArn:
     Description: ARN of the WarmSignal health Lambda function
     Value: !GetAtt HealthFunction.Arn
+  ProfilesFunctionArn:
+    Description: ARN of the WarmSignal authenticated profiles Lambda function
+    Value: !GetAtt ProfilesFunction.Arn
   ProfilesTableName:
     Description: Physical DynamoDB table name for Profiles
     Value: !Ref ProfilesTable
